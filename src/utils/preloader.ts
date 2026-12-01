@@ -40,6 +40,9 @@ type ModuleLoader = () => Promise<string>;
 
 // 音效 / 影片預載最多等待時間，超過就放行（見 loadMedia）
 const MEDIA_TIMEOUT_MS = 8000;
+// 單張圖片最多等待時間與失敗重試次數（見 loadImage）
+const IMAGE_TIMEOUT_MS = 15000;
+const IMAGE_RETRIES = 1;
 
 export class Preloader {
   private options: Required<
@@ -206,16 +209,36 @@ export class Preloader {
     return new Promise((resolve, reject) => {
       item.status = 'loading';
 
-      const loadImageSrc = (src: string) => {
+      // 弱網路 / CDN 偶發錯誤：失敗重試一次；逾時就放行（瀏覽器會繼續在背景載完）
+      const loadImageSrc = (src: string, attempt = 0): void => {
         const img = new Image();
-        img.onload = () => {
+        let settled = false;
+        const done = (): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
           item.status = 'loaded';
           this.loadedCount++;
           this.options.onItemLoaded(item);
           this.emitProgress(item);
           resolve();
         };
+        const timer = setTimeout(() => {
+          console.warn(`[Preloader] 圖片預載逾時，略過: ${item.url}`);
+          done();
+        }, IMAGE_TIMEOUT_MS);
+        img.onload = done;
         img.onerror = () => {
+          if (settled) return;
+          if (attempt < IMAGE_RETRIES) {
+            settled = true;
+            clearTimeout(timer);
+            const sep = src.includes('?') ? '&' : '?';
+            setTimeout(() => loadImageSrc(`${src}${sep}retry=${attempt + 1}`, attempt + 1), 500);
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
           const error = new Error(`Failed to load image: ${item.url}`);
           item.status = 'error';
           item.error = error;
