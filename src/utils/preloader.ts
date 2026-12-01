@@ -6,13 +6,13 @@ import type {
 } from 'src/types/ResourceLoader';
 
 // 編譯時掃描所有資源 (eager: false 延遲載入)
-const ALL_ASSET_IMAGES = import.meta.glob<string>('/src/assets/**/*.{png,jpg,jpeg,svg,gif}', {
+const ALL_ASSET_IMAGES = import.meta.glob<string>('/src/assets/**/*.{png,jpg,jpeg,svg,gif,webp}', {
   eager: false,
   query: '?url',
   import: 'default',
 });
 
-const ALL_PUBLIC_IMAGES = import.meta.glob<string>('/public/**/*.{png,jpg,jpeg,svg,gif}', {
+const ALL_PUBLIC_IMAGES = import.meta.glob<string>('/public/**/*.{png,jpg,jpeg,svg,gif,webp}', {
   eager: false,
   query: '?url',
   import: 'default',
@@ -56,6 +56,7 @@ export class Preloader {
       soundPaths: options.soundPaths ?? ['/public'],
       videoPaths: options.videoPaths ?? ['/public'],
       modelPaths: options.modelPaths ?? [],
+      excludePatterns: options.excludePatterns ?? [],
       enableImages: options.enableImages ?? true,
       enableFonts: options.enableFonts ?? true,
       enableSounds: options.enableSounds ?? true,
@@ -73,8 +74,11 @@ export class Preloader {
     modules: Record<string, ModuleLoader>,
     allowedPaths: string[],
   ): Array<[string, ModuleLoader]> {
-    return Object.entries(modules).filter(([path]) =>
-      allowedPaths.some((allowed) => path.startsWith(allowed)),
+    const excludes = this.options.excludePatterns.map((p) => new RegExp(p));
+    return Object.entries(modules).filter(
+      ([path]) =>
+        allowedPaths.some((allowed) => path.startsWith(allowed)) &&
+        !excludes.some((re) => re.test(path)),
     );
   }
 

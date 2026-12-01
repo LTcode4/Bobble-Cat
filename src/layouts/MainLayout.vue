@@ -13,6 +13,7 @@
             :sound-paths="soundPaths"
             :video-paths="videoPaths"
             :model-paths="modelPaths"
+            :exclude-patterns="excludePatterns"
             :enable-videos="enableVideos"
             :fonts="fonts"
             :logo-src="logoSrc"
@@ -118,6 +119,8 @@ const props = withDefaults(
     videoPaths?: string[];
     /** 3D 模型路徑，例如 ['/public/3Dmodel'] */
     modelPaths?: string[];
+    /** 不預載的資源 (正規表示式字串)，改由遊戲中按需載入 */
+    excludePatterns?: string[];
     /** 是否載入影片，預設 true */
     enableVideos?: boolean;
     /** 字體名稱列表 (需先在 CSS 定義 @font-face) */
@@ -137,6 +140,7 @@ const props = withDefaults(
     soundPaths: () => ['/public/sounds'],
     videoPaths: () => ['/public/video'],
     modelPaths: () => [],
+    excludePatterns: () => [],
     enableVideos: true,
     fonts: () => [],
     logoSrc: '/images/logo.png',

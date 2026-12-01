@@ -76,7 +76,24 @@ export interface CollisionResult {
 
 export interface AIConfig {
   difficulty: AIDifficulty;
+  /** 1-based difficulty tier, for debugging / UI */
+  level: number;
   minFireInterval: number;
   maxFireInterval: number;
-  angleRandomness: number;
+  /** Standard deviation of aiming error, in degrees (normal distribution) */
+  angleErrorDeg: number;
+  /** Chance (0-1) of ignoring strategy and taking a random reachable shot */
+  mistakeChance: number;
+  /** Whether the AI plans bank shots off the side walls */
+  allowBounce: boolean;
+  /** Whether the AI also considers its next bubble when choosing a shot */
+  lookahead: boolean;
+  /** Whether the AI deliberately triggers special bubbles on the board */
+  useSpecials: boolean;
+  /** Picks randomly (weighted) among the top-K candidate shots; 1 = always best */
+  topK: number;
+  /** 0-1: how strongly the AI prioritises clearing bubbles near the red line */
+  dangerAwareness: number;
+  /** Aiming animation duration in ms (slower = looks like it's "thinking") */
+  aimDuration: number;
 }

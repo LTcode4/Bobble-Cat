@@ -136,22 +136,32 @@ When spawning bubbles, the game uses `getRandomBubbleFromMapWithProbability()` w
 
 ### AI System
 
-**Difficulty Scaling** (based on win streak):
+**Difficulty tiers** (`AI_LEVELS` in `src/utils/bubbleAI.ts`, by opponent number = win streak + 1).
+Each tier changes several knobs at once so the step up is clearly felt:
 
-- Battles 1-5: ±20° angle randomness
-- Battles 6-10: ±15°
-- Battles 11-15: ±10°
-- Battles 16-20: ±5°
-- Battles 21+: ±3°
+| Opponent | Aim error (σ) | Fire interval | Mistake chance | Bank shots | Lookahead | Uses specials | Top-K |
+| -------- | ------------- | ------------- | -------------- | ---------- | --------- | ------------- | ----- |
+| 1–2      | 10°           | 6–9s          | 40%            | no         | no        | no            | 5     |
+| 3–5      | 5°            | 5–7s          | 15%            | no         | no        | yes           | 3     |
+| 6–9      | 3.5°          | 4–5.5s        | 10%            | yes        | no        | yes           | 3     |
+| 10–14    | 2°            | 3–4.5s        | 5%             | yes        | no        | yes           | 2     |
+| 15–19    | 1°            | 2.5–3.5s      | 2%             | yes        | yes       | yes           | 1     |
+| 20+      | 0.5°          | 2–3s          | 0%             | yes        | yes       | yes           | 1     |
 
 **AI Behavior:**
 
-- Evaluates all possible shooting angles (25 samples)
-- For normal bubbles: Prioritizes creating matches and clearing floating bubbles
-- For white bubbles: Targets most common color
-- For red bubbles: Targets row with most bubbles
-- For black bubbles: Always optimal since it clears all normal bubbles
-- Fires every 2.5-4 seconds with smooth aiming animation
+- Simulates 60 angles with the exact same physics as real shots (`calculateLandingPosition`
+  uses `stepShotBubble` + `findSnapCell`), so predictions match where bubbles really land
+- Scores each landing (matches, floating drops, special-bubble triggers, danger near the red line)
+- Picks weighted-randomly among the top-K distinct landing cells; sometimes takes a random shot
+- Higher tiers also evaluate the follow-up shot with the next bubble (lookahead)
+- Dev only: `?aiLevel=N` forces opponent number N for testing
+
+### Physics notes
+
+- Shots move in sub-steps (≤ R/2 px) so they can't tunnel through bubbles on slow frames;
+  frame delta is capped at 50ms
+- `findSnapCell` always returns an empty, in-bounds, attached cell — bubbles can never overlap
 
 ## State Management (Pinia)
 

@@ -134,8 +134,69 @@ export function createTrackingBubble(
   };
 }
 
+// ===== Sprite cache =====
+// Bubble art uses many gradients, clips and shadow blur — far too expensive to redo for every
+// bubble every frame. Each distinct look is rendered once to an offscreen canvas and blitted.
+const SPRITE_SCALE = 2; // render at 2x so sprites stay crisp when the canvas is CSS-scaled up
+const SPRITE_PAD = 16; // room for shadow / glow around the bubble
+const spriteCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * Draw a cached sprite centered at (x, y). `render` draws the art centered at (0, 0)
+ * for the given radius and is called only the first time a key is seen.
+ */
+export function drawCachedSprite(
+  ctx: CanvasRenderingContext2D,
+  key: string,
+  x: number,
+  y: number,
+  radius: number,
+  scale: number,
+  opacity: number,
+  render: (sctx: CanvasRenderingContext2D) => void,
+): void {
+  let sprite = spriteCache.get(key);
+  if (!sprite) {
+    const half = radius + SPRITE_PAD;
+    sprite = document.createElement('canvas');
+    sprite.width = Math.ceil(half * 2 * SPRITE_SCALE);
+    sprite.height = sprite.width;
+    const sctx = sprite.getContext('2d');
+    if (!sctx) return;
+    sctx.scale(SPRITE_SCALE, SPRITE_SCALE);
+    sctx.translate(half, half);
+    render(sctx);
+    spriteCache.set(key, sprite);
+  }
+  const size = (sprite.width / SPRITE_SCALE) * scale;
+  if (opacity !== 1) {
+    const prev = ctx.globalAlpha;
+    ctx.globalAlpha = prev * opacity;
+    ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+    ctx.globalAlpha = prev;
+  } else {
+    ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+  }
+}
+
 // Drawing functions
 export function drawBubble(ctx: CanvasRenderingContext2D, bubble: Bubble): void {
+  if (bubble.opacity <= 0 || bubble.scale <= 0) return;
+  const key = `b|${bubble.type}|${bubble.color}|${bubble.radius}`;
+  drawCachedSprite(
+    ctx,
+    key,
+    bubble.x,
+    bubble.y,
+    bubble.radius,
+    bubble.scale,
+    bubble.opacity,
+    (sctx) => renderBubbleArt(sctx, { ...bubble, x: 0, y: 0, scale: 1, opacity: 1 }),
+  );
+}
+
+// Full-quality bubble art (used once per look to build the sprite)
+function renderBubbleArt(ctx: CanvasRenderingContext2D, bubble: Bubble): void {
   ctx.save();
   ctx.globalAlpha = bubble.opacity;
 
@@ -445,6 +506,20 @@ export function drawBubble(ctx: CanvasRenderingContext2D, bubble: Bubble): void 
 }
 
 export function drawTrackingBubble(ctx: CanvasRenderingContext2D, tb: TrackingBubble): void {
+  if (tb.opacity <= 0 || tb.scale <= 0) return;
+  drawCachedSprite(
+    ctx,
+    `t|${tb.color}|${tb.radius}`,
+    tb.x,
+    tb.y,
+    tb.radius,
+    tb.scale,
+    tb.opacity,
+    (sctx) => renderTrackingBubbleArt(sctx, { ...tb, x: 0, y: 0, scale: 1, opacity: 1 }),
+  );
+}
+
+function renderTrackingBubbleArt(ctx: CanvasRenderingContext2D, tb: TrackingBubble): void {
   ctx.save();
   ctx.globalAlpha = tb.opacity;
 
@@ -550,36 +625,77 @@ export function drawTrackingBubble(ctx: CanvasRenderingContext2D, tb: TrackingBu
   ctx.restore();
 }
 
+// ===== Grid helpers =====
+export const TOP_MARGIN = 20;
+export const SHOOTER_OFFSET_Y = 90; // 發射點距 canvas 底部
+export const SHOOT_SPEED = 24; // px per 60fps frame
+const ROW_HEIGHT_FACTOR = 1.7;
+
+const ODD_ROW_OFFSETS: [number, number][] = [
+  [0, -1],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+];
+const EVEN_ROW_OFFSETS: [number, number][] = [
+  [0, -1],
+  [1, -1],
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [-1, -1],
+];
+
+export function getNeighborOffsets(row: number, row0IsOdd: boolean): [number, number][] {
+  return isRowOdd(row, row0IsOdd) ? ODD_ROW_OFFSETS : EVEN_ROW_OFFSETS;
+}
+
+export function getMaxCol(row: number, row0IsOdd: boolean, config: GameConfig): number {
+  return isRowOdd(row, row0IsOdd) ? config.COLS - 1 : config.COLS;
+}
+
+export function gridToPixel(
+  row: number,
+  col: number,
+  row0IsOdd: boolean,
+  config: GameConfig,
+): { x: number; y: number } {
+  const R = config.BUBBLE_RADIUS;
+  return {
+    x: col * R * 2 + R + getRowOffset(row, row0IsOdd, R),
+    y: row * R * ROW_HEIGHT_FACTOR + R + TOP_MARGIN,
+  };
+}
+
+export function cellKey(row: number, col: number): string {
+  return `${row},${col}`;
+}
+
+export function buildGridMap(bubbles: Bubble[]): Map<string, Bubble> {
+  const grid = new Map<string, Bubble>();
+  for (const b of bubbles) grid.set(cellKey(b.row, b.col), b);
+  return grid;
+}
+
+function neighborsFromGrid(
+  row: number,
+  col: number,
+  grid: Map<string, Bubble>,
+  row0IsOdd: boolean,
+): Bubble[] {
+  const result: Bubble[] = [];
+  for (const [dr, dc] of getNeighborOffsets(row, row0IsOdd)) {
+    const n = grid.get(cellKey(row + dr, col + dc));
+    if (n) result.push(n);
+  }
+  return result;
+}
+
 // Get neighbors of a bubble
 export function getNeighbors(bubble: Bubble, bubbles: Bubble[], row0IsOdd: boolean): Bubble[] {
-  const neighbors: Bubble[] = [];
-  const offsets: [number, number][] = isRowOdd(bubble.row, row0IsOdd)
-    ? [
-        [0, -1],
-        [1, 0],
-        [1, 1],
-        [0, 1],
-        [-1, 1],
-        [-1, 0],
-      ]
-    : [
-        [0, -1],
-        [1, -1],
-        [1, 0],
-        [0, 1],
-        [-1, 0],
-        [-1, -1],
-      ];
-
-  for (const [dr, dc] of offsets) {
-    const newRow = bubble.row + dr;
-    const newCol = bubble.col + dc;
-
-    const neighbor = bubbles.find((b) => b.row === newRow && b.col === newCol);
-    if (neighbor) neighbors.push(neighbor);
-  }
-
-  return neighbors;
+  return neighborsFromGrid(bubble.row, bubble.col, buildGridMap(bubbles), row0IsOdd);
 }
 
 // Count same color neighbors for a position
@@ -590,34 +706,9 @@ export function countSameColorNeighbors(
   bubbles: Bubble[],
   row0IsOdd: boolean,
 ): number {
-  const offsets: [number, number][] = isRowOdd(row, row0IsOdd)
-    ? [
-        [0, -1],
-        [1, 0],
-        [1, 1],
-        [0, 1],
-        [-1, 1],
-        [-1, 0],
-      ]
-    : [
-        [0, -1],
-        [1, -1],
-        [1, 0],
-        [0, 1],
-        [-1, 0],
-        [-1, -1],
-      ];
-
-  let count = 0;
-  for (const [dr, dc] of offsets) {
-    const newRow = row + dr;
-    const newCol = col + dc;
-    const neighbor = bubbles.find((b) => b.row === newRow && b.col === newCol);
-    if (neighbor && neighbor.color === color) {
-      count++;
-    }
-  }
-  return count;
+  return neighborsFromGrid(row, col, buildGridMap(bubbles), row0IsOdd).filter(
+    (n) => n.color === color,
+  ).length;
 }
 
 // Check for matches starting from a bubble
@@ -625,63 +716,60 @@ export function findMatchGroup(bubble: Bubble, bubbles: Bubble[], row0IsOdd: boo
   // Only normal type bubbles participate in matching
   if (bubble.type !== 'normal') return [];
 
-  const visited = new Set<string>();
+  const grid = buildGridMap(bubbles);
+  grid.set(cellKey(bubble.row, bubble.col), bubble);
+  const visited = new Set<string>([cellKey(bubble.row, bubble.col)]);
+  const group: Bubble[] = [];
+  const queue: Bubble[] = [bubble];
 
-  function findMatches(b: Bubble): Bubble[] {
-    const key = `${b.row},${b.col}`;
-    if (visited.has(key)) return [];
-
-    visited.add(key);
-    const group = [b];
-
-    const neighbors = getNeighbors(b, bubbles, row0IsOdd);
-    for (const neighbor of neighbors) {
-      // Only match same color normal bubbles
-      if (neighbor.color === b.color && neighbor.type === 'normal') {
-        group.push(...findMatches(neighbor));
+  while (queue.length > 0) {
+    const b = queue.pop()!;
+    group.push(b);
+    for (const n of neighborsFromGrid(b.row, b.col, grid, row0IsOdd)) {
+      const key = cellKey(n.row, n.col);
+      if (visited.has(key)) continue;
+      if (n.type === 'normal' && n.color === bubble.color) {
+        visited.add(key);
+        queue.push(n);
       }
     }
-
-    return group;
   }
 
-  return findMatches(bubble);
+  return group;
 }
 
 // Find connected bubbles (for floating detection)
 export function findConnectedBubbles(bubbles: Bubble[], row0IsOdd: boolean): Set<string> {
+  const grid = buildGridMap(bubbles);
   const connected = new Set<string>();
+  const queue: Bubble[] = [];
 
   // Brown square obstacles are always connected (never fall)
-  bubbles
-    .filter((b) => b.type === 'brown_square')
-    .forEach((b) => {
-      connected.add(`${b.row},${b.col}`);
-    });
+  for (const b of bubbles) {
+    if (b.type === 'brown_square') connected.add(cellKey(b.row, b.col));
+  }
 
-  function markConnected(bubble: Bubble): void {
-    const key = `${bubble.row},${bubble.col}`;
+  const visit = (b: Bubble): void => {
+    const key = cellKey(b.row, b.col);
     if (connected.has(key)) return;
-
     connected.add(key);
-    const neighbors = getNeighbors(bubble, bubbles, row0IsOdd);
-    for (const neighbor of neighbors) {
-      markConnected(neighbor);
+    queue.push(b);
+  };
+
+  for (const b of bubbles) {
+    if (b.row === 0) visit(b);
+  }
+  // Bubbles touching brown squares never fall either
+  for (const b of bubbles) {
+    if (b.type === 'brown_square') {
+      for (const n of neighborsFromGrid(b.row, b.col, grid, row0IsOdd)) visit(n);
     }
   }
 
-  bubbles.filter((b) => b.row === 0).forEach((b) => markConnected(b));
-
-  // Also mark neighbors of brown squares as connected —
-  // brown squares themselves never fall, so bubbles touching them shouldn't either
-  bubbles
-    .filter((b) => b.type === 'brown_square')
-    .forEach((b) => {
-      const neighbors = getNeighbors(b, bubbles, row0IsOdd);
-      for (const neighbor of neighbors) {
-        markConnected(neighbor);
-      }
-    });
+  while (queue.length > 0) {
+    const b = queue.pop()!;
+    for (const n of neighborsFromGrid(b.row, b.col, grid, row0IsOdd)) visit(n);
+  }
 
   return connected;
 }
@@ -738,7 +826,7 @@ export function createNewBubble(state: BoardState, config: GameConfig): void {
     config.BUBBLE_COLORS[Math.floor(Math.random() * config.BUBBLE_COLORS.length)]!;
   state.currentBubble = createBubble(
     config.canvasWidth / 2,
-    config.canvasHeight - 90,
+    config.canvasHeight - SHOOTER_OFFSET_Y,
     color,
     config.BUBBLE_RADIUS,
   );
@@ -747,72 +835,179 @@ export function createNewBubble(state: BoardState, config: GameConfig): void {
     config.BUBBLE_COLORS[Math.floor(Math.random() * config.BUBBLE_COLORS.length)]!;
 }
 
-// Update bubble position
-export function updateBubble(bubble: Bubble, canvasWidth: number, deltaTime: number): void {
-  if (bubble.isFloating) {
-    const dt = deltaTime / (1000 / 60);
-    bubble.x += bubble.vx * dt;
-    bubble.y += bubble.vy * dt;
+// Collision distance factor (<1 lets shots graze past bubbles, like classic bubble shooters)
+const COLLISION_FACTOR = 0.9;
 
-    if (bubble.x - bubble.radius <= 0 || bubble.x + bubble.radius >= canvasWidth) {
-      bubble.vx = -bubble.vx;
-    }
-  }
-}
-
-// Attach bubble to grid
-export function attachBubble(
-  state: BoardState,
+/**
+ * Move a shot bubble by deltaTime using sub-steps so it can never tunnel through
+ * bubbles or walls, bouncing correctly off side walls. Returns the first collision.
+ */
+export function stepShotBubble(
+  bubble: Bubble,
+  bubbles: Bubble[],
   config: GameConfig,
-): { row: number; col: number } | null {
-  if (!state.currentBubble) return null;
-
-  const row = Math.floor((state.currentBubble.y - 20) / (config.BUBBLE_RADIUS * 1.7));
-  const offset = getRowOffset(row, state.row0IsOdd, config.BUBBLE_RADIUS);
-  const col = Math.round(
-    (state.currentBubble.x - config.BUBBLE_RADIUS - offset) / (config.BUBBLE_RADIUS * 2),
-  );
-
-  state.currentBubble.x = col * config.BUBBLE_RADIUS * 2 + config.BUBBLE_RADIUS + offset;
-  state.currentBubble.y = row * config.BUBBLE_RADIUS * 1.7 + config.BUBBLE_RADIUS + 20;
-  state.currentBubble.row = row;
-  state.currentBubble.col = col;
-  state.currentBubble.isFloating = false;
-
-  state.bubbles.push(state.currentBubble);
-
-  return { row, col };
-}
-
-// Check collision with other bubbles or top
-export function checkCollision(state: BoardState): CollisionResult {
-  const result: CollisionResult = {
+  deltaTime: number,
+): CollisionResult & { bounced: boolean } {
+  const result = {
     hasCollision: false,
-    collidedBubble: null,
+    collidedBubble: null as Bubble | null,
     hitTop: false,
+    bounced: false,
   };
+  if (!bubble.isFloating) return result;
 
-  if (!state.currentBubble) return result;
+  const frames = deltaTime / (1000 / 60);
+  const dist = Math.hypot(bubble.vx, bubble.vy) * frames;
+  const maxStep = config.BUBBLE_RADIUS / 2;
+  const steps = Math.max(1, Math.ceil(dist / maxStep));
+  const r = bubble.radius;
+  const minX = r;
+  const maxX = config.canvasWidth - r;
 
-  if (state.currentBubble.y - state.currentBubble.radius <= 20) {
-    result.hasCollision = true;
-    result.hitTop = true;
-    return result;
-  }
+  for (let i = 0; i < steps; i++) {
+    bubble.x += (bubble.vx * frames) / steps;
+    bubble.y += (bubble.vy * frames) / steps;
 
-  for (const bubble of state.bubbles) {
-    const dx = state.currentBubble.x - bubble.x;
-    const dy = state.currentBubble.y - bubble.y;
-    const distance = Math.sqrt(dx * dx + dy * dy);
+    // Wall bounce: mirror position back inside and force velocity away from the wall
+    if (bubble.x < minX) {
+      bubble.x = minX + (minX - bubble.x);
+      bubble.vx = Math.abs(bubble.vx);
+      result.bounced = true;
+    } else if (bubble.x > maxX) {
+      bubble.x = maxX - (bubble.x - maxX);
+      bubble.vx = -Math.abs(bubble.vx);
+      result.bounced = true;
+    }
 
-    if (distance < state.currentBubble.radius + bubble.radius) {
+    if (bubble.y - r <= TOP_MARGIN) {
+      bubble.y = TOP_MARGIN + r;
       result.hasCollision = true;
-      result.collidedBubble = bubble;
+      result.hitTop = true;
       return result;
+    }
+
+    for (const other of bubbles) {
+      const dx = bubble.x - other.x;
+      const dy = bubble.y - other.y;
+      const hit = (r + other.radius) * COLLISION_FACTOR;
+      if (dx * dx + dy * dy < hit * hit) {
+        result.hasCollision = true;
+        result.collidedBubble = other;
+        return result;
+      }
     }
   }
 
   return result;
+}
+
+/**
+ * Find the best empty grid cell for a bubble that stopped at (x, y).
+ * Only considers cells that are empty, inside the board and attached
+ * (row 0 or touching an existing bubble). Never returns an occupied cell.
+ */
+export function findSnapCell(
+  bubbles: Bubble[],
+  x: number,
+  y: number,
+  row0IsOdd: boolean,
+  config: GameConfig,
+  collided: Bubble | null = null,
+): { row: number; col: number } {
+  const R = config.BUBBLE_RADIUS;
+  const grid = buildGridMap(bubbles);
+  const rowGuess = Math.max(0, Math.round((y - TOP_MARGIN - R) / (R * ROW_HEIGHT_FACTOR)));
+
+  const isValid = (row: number, col: number): boolean =>
+    row >= 0 && col >= 0 && col < getMaxCol(row, row0IsOdd, config);
+  const isEmpty = (row: number, col: number): boolean => !grid.has(cellKey(row, col));
+  const isAttached = (row: number, col: number): boolean =>
+    row === 0 ||
+    getNeighborOffsets(row, row0IsOdd).some(([dr, dc]) => grid.has(cellKey(row + dr, col + dc)));
+
+  const candidates: [number, number][] = [];
+  for (let radius = 1; radius <= 3 && candidates.length === 0; radius++) {
+    for (let row = rowGuess - radius; row <= rowGuess + radius; row++) {
+      if (row < 0) continue;
+      const offset = getRowOffset(row, row0IsOdd, R);
+      const colGuess = Math.round((x - R - offset) / (R * 2));
+      for (let col = colGuess - radius; col <= colGuess + radius; col++) {
+        if (isValid(row, col) && isEmpty(row, col) && isAttached(row, col)) {
+          candidates.push([row, col]);
+        }
+      }
+    }
+  }
+
+  // Prefer cells adjacent to the bubble we actually hit
+  if (collided) {
+    const adj = getNeighborOffsets(collided.row, row0IsOdd)
+      .map(([dr, dc]) => [collided.row + dr, collided.col + dc] as [number, number])
+      .filter(([row, col]) => isValid(row, col) && isEmpty(row, col));
+    if (adj.length > 0) {
+      candidates.length = 0;
+      candidates.push(...adj);
+    }
+  }
+
+  let best: [number, number] | null = null;
+  let bestDist = Infinity;
+  for (const [row, col] of candidates) {
+    const p = gridToPixel(row, col, row0IsOdd, config);
+    const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      best = [row, col];
+    }
+  }
+
+  if (best) return { row: best[0], col: best[1] };
+
+  // Fallback: nearest empty cell anywhere (should be extremely rare)
+  const maxRow = Math.max(rowGuess + 2, ...bubbles.map((b) => b.row + 1));
+  for (let row = 0; row <= maxRow; row++) {
+    for (let col = 0; col < getMaxCol(row, row0IsOdd, config); col++) {
+      if (!isEmpty(row, col)) continue;
+      const p = gridToPixel(row, col, row0IsOdd, config);
+      const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        best = [row, col];
+      }
+    }
+  }
+  return best ? { row: best[0], col: best[1] } : { row: rowGuess, col: 0 };
+}
+
+// Attach bubble to grid (always into an empty, valid cell)
+export function attachBubble(
+  state: BoardState,
+  config: GameConfig,
+  collided: Bubble | null = null,
+): { row: number; col: number } | null {
+  if (!state.currentBubble) return null;
+
+  const { row, col } = findSnapCell(
+    state.bubbles,
+    state.currentBubble.x,
+    state.currentBubble.y,
+    state.row0IsOdd,
+    config,
+    collided,
+  );
+  const p = gridToPixel(row, col, state.row0IsOdd, config);
+
+  state.currentBubble.x = p.x;
+  state.currentBubble.y = p.y;
+  state.currentBubble.row = row;
+  state.currentBubble.col = col;
+  state.currentBubble.isFloating = false;
+  state.currentBubble.vx = 0;
+  state.currentBubble.vy = 0;
+
+  state.bubbles.push(state.currentBubble);
+
+  return { row, col };
 }
 
 // Special bubble effect handlers
@@ -868,7 +1063,7 @@ export function createNewBubbleWithType(
 
   state.currentBubble = createBubble(
     config.canvasWidth / 2,
-    config.canvasHeight - 90,
+    config.canvasHeight - SHOOTER_OFFSET_Y,
     color,
     config.BUBBLE_RADIUS,
     -1,
@@ -884,9 +1079,8 @@ export function createNewBubbleWithType(
 export function shootBubble(state: BoardState, angle: number): void {
   if (!state.currentBubble || state.isAnimating) return;
 
-  const speed = 24;
-  state.currentBubble.vx = Math.cos(angle) * speed;
-  state.currentBubble.vy = Math.sin(angle) * speed;
+  state.currentBubble.vx = Math.cos(angle) * SHOOT_SPEED;
+  state.currentBubble.vy = Math.sin(angle) * SHOOT_SPEED;
   state.isAnimating = true;
   state.autoFireTimer = 0;
 }
@@ -949,7 +1143,7 @@ export function checkGameOver(state: BoardState, canvasHeight: number): boolean 
   return true;
 }
 
-// Calculate grid position from angle
+// Simulate a shot with the exact same physics as the real game and return where it lands
 export function calculateLandingPosition(
   startX: number,
   startY: number,
@@ -957,57 +1151,35 @@ export function calculateLandingPosition(
   bubbles: Bubble[],
   config: GameConfig,
   row0IsOdd: boolean,
-): { row: number; col: number; x: number; y: number } | null {
-  const speed = 24;
-  let x = startX;
-  let y = startY;
-  let vx = Math.cos(angle) * speed;
-  const vy = Math.sin(angle) * speed;
+): {
+  row: number;
+  col: number;
+  x: number;
+  y: number;
+  bounces: number;
+  collidedBubble: Bubble | null;
+} | null {
+  const probe = createBubble(startX, startY, '#000000', config.BUBBLE_RADIUS);
+  probe.isFloating = true;
+  probe.vx = Math.cos(angle) * SHOOT_SPEED;
+  probe.vy = Math.sin(angle) * SHOOT_SPEED;
 
-  const maxIterations = 500;
-  for (let i = 0; i < maxIterations; i++) {
-    x += vx;
-    y += vy;
-
-    // Wall bounce
-    if (x - config.BUBBLE_RADIUS <= 0 || x + config.BUBBLE_RADIUS >= config.canvasWidth) {
-      vx = -vx;
-    }
-
-    // Top boundary
-    if (y - config.BUBBLE_RADIUS <= 20) {
-      const row = 0;
-      const offset = getRowOffset(row, row0IsOdd, config.BUBBLE_RADIUS);
-      const col = Math.round((x - config.BUBBLE_RADIUS - offset) / (config.BUBBLE_RADIUS * 2));
-      const maxCol = isRowOdd(row, row0IsOdd) ? config.COLS - 1 : config.COLS;
-      const clampedCol = Math.max(0, Math.min(col, maxCol - 1));
-      return {
-        row,
-        col: clampedCol,
-        x: clampedCol * config.BUBBLE_RADIUS * 2 + config.BUBBLE_RADIUS + offset,
-        y: row * config.BUBBLE_RADIUS * 1.7 + config.BUBBLE_RADIUS + 20,
-      };
-    }
-
-    // Collision with bubbles
-    for (const bubble of bubbles) {
-      const dx = x - bubble.x;
-      const dy = y - bubble.y;
-      const distance = Math.sqrt(dx * dx + dy * dy);
-
-      if (distance < config.BUBBLE_RADIUS * 2) {
-        const row = Math.floor((y - 20) / (config.BUBBLE_RADIUS * 1.7));
-        const offset = getRowOffset(row, row0IsOdd, config.BUBBLE_RADIUS);
-        const col = Math.round((x - config.BUBBLE_RADIUS - offset) / (config.BUBBLE_RADIUS * 2));
-        const maxCol = isRowOdd(row, row0IsOdd) ? config.COLS - 1 : config.COLS;
-        const clampedCol = Math.max(0, Math.min(col, maxCol - 1));
-        return {
-          row,
-          col: clampedCol,
-          x: clampedCol * config.BUBBLE_RADIUS * 2 + config.BUBBLE_RADIUS + offset,
-          y: row * config.BUBBLE_RADIUS * 1.7 + config.BUBBLE_RADIUS + 20,
-        };
-      }
+  const frame = 1000 / 60;
+  let bounces = 0;
+  for (let i = 0; i < 300; i++) {
+    const res = stepShotBubble(probe, bubbles, config, frame);
+    if (res.bounced) bounces++;
+    if (res.hasCollision) {
+      const { row, col } = findSnapCell(
+        bubbles,
+        probe.x,
+        probe.y,
+        row0IsOdd,
+        config,
+        res.collidedBubble,
+      );
+      const p = gridToPixel(row, col, row0IsOdd, config);
+      return { row, col, x: p.x, y: p.y, bounces, collidedBubble: res.collidedBubble };
     }
   }
 
@@ -1078,7 +1250,7 @@ export function createNewBubbleFromCharacter(
 
   state.currentBubble = createBubble(
     config.canvasWidth / 2,
-    config.canvasHeight - 90,
+    config.canvasHeight - SHOOTER_OFFSET_Y,
     currentColor,
     config.BUBBLE_RADIUS,
     -1,

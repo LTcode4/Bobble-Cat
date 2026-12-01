@@ -65,7 +65,15 @@ export default defineConfig((/* ctx */) => {
       // polyfillModulePreload: true,
       // distDir
 
-      // extendViteConf (viteConf) {},
+      extendViteConf(viteConf) {
+        // Production: strip noisy console.log/info/debug from hot game loops (keep warn/error)
+        if (process.env.ENVIRONMENT === 'production') {
+          viteConf.esbuild = {
+            ...(viteConf.esbuild || {}),
+            pure: ['console.log', 'console.info', 'console.debug'],
+          };
+        }
+      },
       // viteVuePluginOptions: {},
 
       vitePlugins: [

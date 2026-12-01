@@ -69,7 +69,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import bgImg from '../assets/images/bg.png';
+import bgImg from '../assets/images/bg.webp';
 import { useRouter } from 'vue-router';
 import Filter from 'leo-profanity';
 import { chineseProfanityWords } from 'src/data/profanityWords';
