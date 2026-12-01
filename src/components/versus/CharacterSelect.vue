@@ -8,7 +8,7 @@
           :key="selectedCharacter.id"
           class="absolute inset-0 flex w-full flex-nowrap items-center gap-4 rounded-lg p-3">
           <Model3DViewer
-            :model-path="`/3Dmodel/${selectedCharacter.id}.glb`"
+            :character-id="selectedCharacter.id"
             class="w-[50%] rounded-lg drop-shadow-[0_0_5px_#fff]" />
           <div class="flex flex-1 flex-col flex-nowrap items-center gap-2">
             <div class="text-lg font-bold">{{ selectedCharacter.name }}</div>

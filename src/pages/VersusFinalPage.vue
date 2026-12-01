@@ -10,7 +10,7 @@
         class="pointer-events-none absolute z-[5] h-[250px] w-[250px]"
         :style="{ left: '-15%', bottom: '-5%' }">
         <Model3DViewer
-          :model-path="`/3Dmodel/${gameStore.playerCharacter.id}.glb`"
+          :character-id="gameStore.playerCharacter.id"
           class="h-full w-full drop-shadow-[0_0_10px_rgba(255,255,255,0.5)]" />
       </div>
 
@@ -141,11 +141,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, defineAsyncComponent } from 'vue';
 import { useRouter } from 'vue-router';
 import { useGameStore } from 'src/stores/game-store';
 import ZoomOut from 'src/components/ZoomOut.vue';
-import Model3DViewer from 'src/components/versus/Model3DViewer.vue';
+// three.js is large: load the 3D viewer separately
+const Model3DViewer = defineAsyncComponent(() => import('src/components/versus/Model3DViewer.vue'));
 import no1Img from 'src/assets/images/no1.png';
 import no2Img from 'src/assets/images/no2.png';
 import no3Img from 'src/assets/images/no3.png';

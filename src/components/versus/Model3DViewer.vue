@@ -5,19 +5,48 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import {
+  createCatParticles,
+  sizeCatParticles,
+  disposeCatParticles,
+  type CatParticles,
+} from 'src/utils/catParticles';
 
 const props = defineProps<{
-  modelPath: string; // Path to GLB file (e.g., '/3Dmodel/1.glb')
+  characterId: number; // 角色 ID (1-13)
 }>();
+
+// Baked particle data per character (~270KB each), fetched only when that cat is shown
+const CAT_DATA = import.meta.glob<string>('/src/assets/cats/*.bin', {
+  query: '?url',
+  import: 'default',
+});
+const bufferCache = new Map<number, Promise<ArrayBuffer>>();
+
+function loadCatBuffer(id: number): Promise<ArrayBuffer> {
+  let pending = bufferCache.get(id);
+  if (!pending) {
+    const loader = CAT_DATA[`/src/assets/cats/${id}.bin`];
+    if (!loader) return Promise.reject(new Error(`No particle data for cat ${id}`));
+    pending = loader().then((url) => fetch(url).then((res) => res.arrayBuffer()));
+    pending.catch(() => bufferCache.delete(id));
+    bufferCache.set(id, pending);
+  }
+  return pending;
+}
+
+const ASSEMBLE_MS = 1100; // particles fly in and form the cat
 
 const containerRef = ref<HTMLDivElement | null>(null);
 
 let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let renderer: THREE.WebGLRenderer | null = null;
-let model: THREE.Group | null = null;
+let model: THREE.Group | null = null; // wrapper that rotates
+let cat: CatParticles | null = null;
+let modelScale = 1;
+let assembleStart = 0;
+let loadToken = 0;
 let animationFrameId: number;
 let isSceneInitialized = false;
 let resizeObserver: ResizeObserver | null = null;
@@ -25,11 +54,9 @@ let resizeObserver: ResizeObserver | null = null;
 function initScene(): void {
   if (!containerRef.value) return;
 
-  // Scene
   scene = new THREE.Scene();
   scene.background = null; // Transparent background
 
-  // Camera
   camera = new THREE.PerspectiveCamera(
     45,
     containerRef.value.clientWidth / containerRef.value.clientHeight,
@@ -39,109 +66,76 @@ function initScene(): void {
   camera.position.set(0, 1, 3);
   camera.lookAt(0, 0, 0);
 
-  // Renderer
   renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
   renderer.setSize(containerRef.value.clientWidth, containerRef.value.clientHeight);
-  renderer.setPixelRatio(window.devicePixelRatio);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // Same tone mapping the original model renders used, so particle colors match them
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.5;
   containerRef.value.appendChild(renderer.domElement);
 
-  // Lights - 增強光照
-  // 環境光（模擬天空散射光）
-  const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
-  scene.add(ambientLight);
-
-  // 半球光（模擬天空和地面反射光）
-  const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.0);
-  hemisphereLight.position.set(0, 20, 0);
-  scene.add(hemisphereLight);
-
-  // 主光源（從右前方照射）
-  const mainLight = new THREE.DirectionalLight(0xffffff, 1.5);
-  mainLight.position.set(5, 8, 5);
-  mainLight.castShadow = true;
-  mainLight.shadow.mapSize.width = 2048;
-  mainLight.shadow.mapSize.height = 2048;
-  scene.add(mainLight);
-
-  // 補光（從左側照射，減少陰影）
-  const fillLight = new THREE.DirectionalLight(0xffffff, 0.8);
-  fillLight.position.set(-5, 3, 3);
-  scene.add(fillLight);
-
-  // 背光（從後方照射，增加輪廓感）
-  const backLight = new THREE.DirectionalLight(0xffffff, 0.6);
-  backLight.position.set(0, 3, -5);
-  scene.add(backLight);
-
   isSceneInitialized = true;
-
-  // Start animation loop
   animate();
 }
 
-function loadModel(path: string): void {
-  if (!isSceneInitialized || !scene) {
-    console.warn('Scene not initialized yet');
+function updateParticleSize(): void {
+  if (!cat || !camera || !renderer) return;
+  const height = renderer.domElement.height; // device pixels
+  sizeCatParticles(cat, camera, modelScale, height, 1.85);
+}
+
+function removeCurrentCat(): void {
+  if (model && scene) scene.remove(model);
+  if (cat) disposeCatParticles(cat);
+  model = null;
+  cat = null;
+}
+
+async function loadModel(characterId: number): Promise<void> {
+  if (!isSceneInitialized || !scene) return;
+  const token = ++loadToken;
+
+  let buffer: ArrayBuffer;
+  try {
+    buffer = await loadCatBuffer(characterId);
+  } catch (error) {
+    console.error('Error loading cat particles:', error);
     return;
   }
+  // A newer selection (or unmount) happened while loading
+  if (token !== loadToken || !scene) return;
 
-  // Remove previous model
-  if (model) {
-    scene.remove(model);
-    model = null;
-  }
+  removeCurrentCat();
+  cat = createCatParticles(buffer);
 
-  const dracoLoader = new DRACOLoader();
-  dracoLoader.setDecoderPath('/draco/');
-  const loader = new GLTFLoader();
-  loader.setDRACOLoader(dracoLoader);
-  loader.load(
-    path,
-    (gltf: { scene: THREE.Group }) => {
-      if (!scene) return;
-      model = gltf.scene;
+  // Center and scale to fit; the wrapper rotates around the cat's center
+  const box = cat.points.geometry.boundingBox!;
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  cat.points.position.sub(center);
+  modelScale = 1.5 / Math.max(size.x, size.y, size.z);
 
-      // Center and scale model
-      const box = new THREE.Box3().setFromObject(model);
-      const center = box.getCenter(new THREE.Vector3());
-      const size = box.getSize(new THREE.Vector3());
+  model = new THREE.Group();
+  model.add(cat.points);
+  model.scale.setScalar(modelScale);
+  scene.add(model);
 
-      // Move model to center
-      model.position.sub(center);
-
-      // Scale to fit
-      const maxDim = Math.max(size.x, size.y, size.z);
-      const scale = 1.5 / maxDim;
-      model.scale.multiplyScalar(scale);
-
-      // Enable shadows
-      model.traverse((child: THREE.Object3D) => {
-        if ((child as THREE.Mesh).isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-        }
-      });
-
-      scene.add(model);
-    },
-    undefined,
-    (error: unknown) => {
-      console.error('Error loading model:', error);
-    },
-  );
+  updateParticleSize();
+  cat.material.uniforms.uProgress!.value = 0;
+  assembleStart = performance.now();
 }
 
 function animate(): void {
   animationFrameId = requestAnimationFrame(animate);
+  const now = performance.now();
 
-  // Rotate model left to right (oscillating)
   if (model) {
-    const time = Date.now() * 0.0005;
-    model.rotation.y = Math.sin(time) * 0.5; // Oscillate between -0.5 and 0.5 radians
+    // Gentle left-right sway
+    model.rotation.y = Math.sin(now * 0.0005) * 0.5;
+  }
+  if (cat) {
+    cat.material.uniforms.uTime!.value = now / 1000;
+    cat.material.uniforms.uProgress!.value = Math.min(1, (now - assembleStart) / ASSEMBLE_MS);
   }
 
   if (renderer && scene && camera) {
@@ -158,14 +152,14 @@ function handleResize(): void {
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   renderer.setSize(width, height);
+  updateParticleSize();
 }
 
-// Watch for model path changes
 watch(
-  () => props.modelPath,
-  (newPath) => {
-    if (newPath && isSceneInitialized) {
-      loadModel(newPath);
+  () => props.characterId,
+  (newId) => {
+    if (newId && isSceneInitialized) {
+      void loadModel(newId);
     }
   },
 );
@@ -175,10 +169,10 @@ onMounted(() => {
 
   let initialized = false;
 
-  const initWhenReady = () => {
+  const initWhenReady = (): void => {
     initScene();
-    if (props.modelPath) {
-      setTimeout(() => loadModel(props.modelPath), 0);
+    if (props.characterId) {
+      setTimeout(() => void loadModel(props.characterId), 0);
     }
     initialized = true;
   };
@@ -203,11 +197,13 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  loadToken++; // cancel any in-flight load
   resizeObserver?.disconnect();
   resizeObserver = null;
   if (animationFrameId) {
     cancelAnimationFrame(animationFrameId);
   }
+  removeCurrentCat();
   if (renderer) {
     renderer.dispose();
     if (containerRef.value && renderer.domElement) {

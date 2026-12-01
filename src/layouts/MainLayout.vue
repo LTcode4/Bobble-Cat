@@ -117,7 +117,7 @@ const props = withDefaults(
     soundPaths?: string[];
     /** 影片路徑，例如 ['/public/video'] */
     videoPaths?: string[];
-    /** 3D 模型路徑，例如 ['/public/3Dmodel'] */
+    /** 3D 模型路徑 (目前 3D 貓由程式產生，不需要) */
     modelPaths?: string[];
     /** 不預載的資源 (正規表示式字串)，改由遊戲中按需載入 */
     excludePatterns?: string[];
