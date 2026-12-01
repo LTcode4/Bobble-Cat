@@ -35,7 +35,9 @@
     <div v-show="!showVsAnimation" class="game-area flex flex-col items-center">
       <div class="flex items-start gap-2">
         <!-- Player Board -->
-        <div class="flex flex-col rounded-lg bg-[#ffffff1c] backdrop-blur-[20px]">
+        <div
+          class="flex flex-col rounded-lg"
+          :class="lowPerformance ? 'bg-[#ffffff30]' : 'bg-[#ffffff1c] backdrop-blur-[20px]'">
           <div class="relative">
             <!-- Background canvas for GIF first frame (static) - hidden when GIF is playing -->
             <canvas
@@ -100,7 +102,9 @@
         <div class="w-1 rounded-lg bg-white/20" :style="{ height: totalGameHeight }" />
 
         <!-- AI Board -->
-        <div class="flex flex-col rounded-lg bg-[#ffffff1c] backdrop-blur-[20px]">
+        <div
+          class="flex flex-col rounded-lg"
+          :class="lowPerformance ? 'bg-[#ffffff30]' : 'bg-[#ffffff1c] backdrop-blur-[20px]'">
           <div class="relative">
             <!-- Background canvas for GIF first frame (static) - hidden when GIF is playing -->
             <canvas
@@ -190,8 +194,10 @@ import { useRouter } from 'vue-router';
 import CardDisplay from 'src/components/versus/CardDisplay.vue';
 import { useVersusGame } from 'src/composables/useVersusGame';
 import { useGameStore } from 'src/stores/game-store';
-import { getDefaultGif, getFireGif, getWinGif, getDieGif } from 'src/data/characters';
+import { CHARACTERS, getDefaultGif, getFireGif, getWinGif, getDieGif } from 'src/data/characters';
 import { isSoundEnabled } from 'src/composables/useSoundEnabled';
+import { getReplayUrl, warmReplayableImage, warmInBackground } from 'src/utils/replayableImage';
+import type { Character } from 'src/types/Character';
 
 // Track whether character bg music should be playing (battle active, not between rounds)
 let bgMusicActive = false;
@@ -638,10 +644,10 @@ function replayBackgroundGif(isPlayer: boolean): void {
     console.log(`🎬 [${timestamp}] ${isPlayer ? 'Player' : 'AI'} previous timer cleared`);
   }
 
-  // Set GIF URL with timestamp to force reload
-  const baseUrl = character.bgGif;
-  const separator = baseUrl.includes('?') ? '&' : '?';
-  bgUrlRef.value = `${baseUrl}${separator}_r=${Date.now()}`;
+  // Restart the GIF from frame 1 (served from memory, no re-download)
+  void getReplayUrl(character.bgGif, isPlayer ? 'player-bg' : 'ai-bg').then((url) => {
+    bgUrlRef.value = url;
+  });
 
   // Show animated GIF
   isPlayingRef.value = true;
@@ -731,9 +737,11 @@ function playCharacterAnimation(
     return;
   }
 
-  // 加時間戳強制重載 GIF
-  const separator = gifUrl.includes('?') ? '&' : '?';
-  charGifUrl.value = `${gifUrl}${separator}_r=${Date.now()}`;
+  // 從第一格重新播放（從記憶體取得，不重新下載）
+  const slot = isPlayer ? 'player-char' : 'ai-char';
+  void getReplayUrl(gifUrl, slot).then((url) => {
+    if (currentState.value === animState) charGifUrl.value = url;
+  });
   currentState.value = animState;
 
   console.log(
@@ -746,7 +754,9 @@ function playCharacterAnimation(
     const timer = setTimeout(() => {
       currentState.value = 'default';
       const defaultGif = getDefaultGif(character.id);
-      charGifUrl.value = `${defaultGif}?_r=${Date.now()}`;
+      void getReplayUrl(defaultGif, slot).then((url) => {
+        if (currentState.value === 'default') charGifUrl.value = url;
+      });
       console.log(`🎭 ${isPlayer ? 'Player' : 'AI'} 返回 default 狀態`);
 
       if (isPlayer) {
@@ -785,6 +795,7 @@ const {
   pressPlayerKey,
   releasePlayerKey,
   shootPlayer,
+  lowPerformance,
 } = useVersusGame({
   onNextBattleReady: () => {
     // 新對手準備好，停止舊音樂，播放 VS 動畫
@@ -886,10 +897,22 @@ function updateCanvasSize(): void {
   });
 }
 
+let backgroundWarmTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Prefetch a character's animations so replays are instant and never re-downloaded
+function warmCharacterAnimations(character: Character | null): void {
+  if (!character) return;
+  warmReplayableImage(character.bgGif);
+  for (const get of [getDefaultGif, getFireGif, getWinGif, getDieGif]) {
+    warmReplayableImage(get(character.id));
+  }
+}
+
 // Watch for opponent changes (when starting next battle)
 watch(
   () => gameStore.currentOpponent,
   (newOpponent) => {
+    warmCharacterAnimations(newOpponent);
     if (newOpponent?.bgGif) {
       // Update AI's background GIF URL
       aiBgUrl.value = newOpponent.bgGif;
@@ -1001,6 +1024,21 @@ onMounted(() => {
   window.addEventListener('resize', handleResize);
   window.addEventListener('keydown', onKeyboardDetected);
 
+  warmCharacterAnimations(gameStore.playerCharacter);
+  warmCharacterAnimations(gameStore.currentOpponent);
+  // Once the current battle's assets are in, quietly fetch the other opponents for later battles
+  backgroundWarmTimer = setTimeout(() => {
+    warmInBackground(
+      CHARACTERS.flatMap((c) => [
+        getDefaultGif(c.id),
+        c.bgGif,
+        getFireGif(c.id),
+        getWinGif(c.id),
+        getDieGif(c.id),
+      ]),
+    );
+  }, 4000);
+
   // Initialize background GIF URLs
   if (gameStore.playerCharacter?.bgGif) {
     playerBgUrl.value = gameStore.playerCharacter.bgGif;
@@ -1105,6 +1143,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (backgroundWarmTimer) clearTimeout(backgroundWarmTimer);
   bgMusicActive = false;
   cleanup();
   window.removeEventListener('resize', handleResize);

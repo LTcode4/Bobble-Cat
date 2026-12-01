@@ -110,12 +110,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue';
 import type { Character } from 'src/types/Character';
 import { CHARACTERS, BUBBLE_COLOR_MAP } from 'src/data/characters';
 import CharacterCard from './CharacterCard.vue';
 import ZoomOut from 'src/components/ZoomOut.vue';
-import Model3DViewer from './Model3DViewer.vue';
+// three.js is large: load the 3D viewer separately so the selection UI shows immediately
+const Model3DViewer = defineAsyncComponent(() => import('./Model3DViewer.vue'));
 import { preloadOkSound, playOkSound } from 'src/utils/soundEffects';
 
 function getBubbleClass(colorIndex: number): string {

@@ -8,7 +8,7 @@
 
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
-import bgImg from '../assets/images/bg-no-title.png';
+import bgImg from '../assets/images/bg-no-title.webp';
 import CharacterSelect from 'src/components/versus/CharacterSelect.vue';
 import { useGameStore } from 'src/stores/game-store';
 import type { Character } from 'src/types/Character';

@@ -8,39 +8,123 @@ import type {
 } from 'src/types/Game';
 import {
   calculateLandingPosition,
-  countSameColorNeighbors,
   findMatchGroup,
   createBubble,
   findConnectedBubbles,
   getNeighbors,
+  cellKey,
+  gridToPixel,
+  SHOOTER_OFFSET_Y,
 } from 'src/composables/useBubbleGame';
 
-// AI difficulty presets
-export const AI_PRESETS: Record<AIDifficulty, AIConfig> = {
-  easy: {
-    difficulty: 'easy',
+const MIN_ANGLE = -Math.PI + 0.2;
+const MAX_ANGLE = -0.2;
+const NUM_SAMPLES = 60;
+const LOOKAHEAD_CANDIDATES = 6;
+const LOOKAHEAD_SAMPLES = 24;
+
+interface AILevel extends Omit<AIConfig, 'difficulty' | 'level'> {
+  /** Highest opponent number this tier applies to */
+  upTo: number;
+}
+
+/**
+ * Difficulty tiers by opponent number (win streak + 1).
+ * Each step changes several knobs at once so the jump in skill is clearly felt.
+ */
+const AI_LEVELS: AILevel[] = [
+  {
+    upTo: 2,
+    angleErrorDeg: 10,
+    minFireInterval: 6000,
+    maxFireInterval: 9000,
+    mistakeChance: 0.4,
+    allowBounce: false,
+    lookahead: false,
+    useSpecials: false,
+    topK: 5,
+    dangerAwareness: 0,
+    aimDuration: 900,
+  },
+  {
+    upTo: 5,
+    angleErrorDeg: 5,
+    minFireInterval: 5000,
+    maxFireInterval: 7000,
+    mistakeChance: 0.15,
+    allowBounce: false,
+    lookahead: false,
+    useSpecials: true,
+    topK: 3,
+    dangerAwareness: 0.3,
+    aimDuration: 750,
+  },
+  {
+    upTo: 9,
+    angleErrorDeg: 3.5,
     minFireInterval: 4000,
-    maxFireInterval: 5000,
-    angleRandomness: 0.5,
+    maxFireInterval: 5500,
+    mistakeChance: 0.1,
+    allowBounce: true,
+    lookahead: false,
+    useSpecials: true,
+    topK: 3,
+    dangerAwareness: 0.6,
+    aimDuration: 600,
   },
-  medium: {
-    difficulty: 'medium',
+  {
+    upTo: 14,
+    angleErrorDeg: 2,
+    minFireInterval: 3000,
+    maxFireInterval: 4500,
+    mistakeChance: 0.05,
+    allowBounce: true,
+    lookahead: false,
+    useSpecials: true,
+    topK: 2,
+    dangerAwareness: 0.8,
+    aimDuration: 500,
+  },
+  {
+    upTo: 19,
+    angleErrorDeg: 1,
     minFireInterval: 2500,
-    maxFireInterval: 4000,
-    angleRandomness: 0.2,
+    maxFireInterval: 3500,
+    mistakeChance: 0.02,
+    allowBounce: true,
+    lookahead: true,
+    useSpecials: true,
+    topK: 1,
+    dangerAwareness: 1,
+    aimDuration: 400,
   },
-  hard: {
-    difficulty: 'hard',
+  {
+    upTo: Infinity,
+    angleErrorDeg: 0.5,
     minFireInterval: 2000,
     maxFireInterval: 3000,
-    angleRandomness: 0.05,
+    mistakeChance: 0,
+    allowBounce: true,
+    lookahead: true,
+    useSpecials: true,
+    topK: 1,
+    dangerAwareness: 1,
+    aimDuration: 350,
   },
-  custom: {
-    difficulty: 'custom',
-    minFireInterval: 2500,
-    maxFireInterval: 4000,
-    angleRandomness: 0.2,
-  },
+];
+
+function levelToConfig(index: number, difficulty: AIDifficulty): AIConfig {
+  const { upTo, ...rest } = AI_LEVELS[Math.max(0, Math.min(index, AI_LEVELS.length - 1))]!;
+  void upTo;
+  return { difficulty, level: index + 1, ...rest };
+}
+
+// AI difficulty presets (kept for API compatibility)
+export const AI_PRESETS: Record<AIDifficulty, AIConfig> = {
+  easy: levelToConfig(0, 'easy'),
+  medium: levelToConfig(2, 'medium'),
+  hard: levelToConfig(5, 'hard'),
+  custom: levelToConfig(2, 'custom'),
 };
 
 // Get next fire delay based on AI config
@@ -48,7 +132,19 @@ export function getNextFireDelay(config: AIConfig): number {
   return config.minFireInterval + Math.random() * (config.maxFireInterval - config.minFireInterval);
 }
 
-// Evaluate a position's score potential for normal bubbles
+// Standard normal random (Box-Muller)
+function randomNormal(): number {
+  let u = 0;
+  while (u === 0) u = Math.random();
+  const v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function clampAngle(angle: number): number {
+  return Math.max(MIN_ANGLE, Math.min(MAX_ANGLE, angle));
+}
+
+// Evaluate a landing position for a normal bubble
 function evaluateNormalPosition(
   row: number,
   col: number,
@@ -56,200 +152,232 @@ function evaluateNormalPosition(
   bubbles: Bubble[],
   config: GameConfig,
   row0IsOdd: boolean,
+  ai: AIConfig,
 ): number {
   let score = 0;
-
-  // Check for adjacent special bubbles on the board — triggering them is high value
   const tempBubble = createBubble(0, 0, color, config.BUBBLE_RADIUS, row, col, 'normal');
-  const specialNeighbors = getNeighbors(tempBubble, bubbles, row0IsOdd);
-  for (const neighbor of specialNeighbors) {
-    if (neighbor.type === 'black') {
-      // Black clears all normal bubbles — highest value
-      const normalCount = bubbles.filter((b) => b.type === 'normal').length;
-      score += normalCount * 50;
-    } else if (neighbor.type === 'red') {
-      // Red clears entire row — value based on row density
-      const rowCount = bubbles.filter((b) => b.row === neighbor.row).length;
-      score += rowCount * 40;
-    } else if (neighbor.type === 'white') {
-      // White clears all bubbles of the shot bubble's color
-      const sameColorCount = bubbles.filter((b) => b.color === color && b.type === 'normal').length;
-      score += sameColorCount * 35;
+
+  // Triggering special bubbles on the board is high value (only for skilled AIs)
+  if (ai.useSpecials) {
+    for (const neighbor of getNeighbors(tempBubble, bubbles, row0IsOdd)) {
+      if (neighbor.type === 'black') {
+        score += bubbles.filter((b) => b.type === 'normal').length * 50;
+      } else if (neighbor.type === 'red') {
+        score += bubbles.filter((b) => b.row === neighbor.row).length * 40;
+      } else if (neighbor.type === 'white') {
+        score += bubbles.filter((b) => b.color === color && b.type === 'normal').length * 35;
+      }
     }
   }
 
-  // Count same color neighbors (only normal type)
-  const normalBubbles = bubbles.filter((b) => b.type === 'normal');
-  const sameColorCount = countSameColorNeighbors(row, col, color, normalBubbles, row0IsOdd);
+  const tempBubbles = [...bubbles, tempBubble];
+  const matchGroup = findMatchGroup(tempBubble, tempBubbles, row0IsOdd);
+  const lowestRow = bubbles.reduce((m, b) => Math.max(m, b.row), 0);
 
-  // If 2+ same color neighbors, this could form a match (3+)
-  if (sameColorCount >= 2) {
-    // Simulate adding bubble and check match
-    const tempBubbles = [...bubbles, tempBubble];
-    const matchGroup = findMatchGroup(tempBubble, tempBubbles, row0IsOdd);
+  if (matchGroup.length >= 3) {
+    score += matchGroup.length * 50;
 
-    if (matchGroup.length >= 3) {
-      // Big bonus for matches
-      score += matchGroup.length * 50;
+    const matched = new Set(matchGroup);
+    const remaining = tempBubbles.filter((b) => !matched.has(b));
+    const connected = findConnectedBubbles(remaining, row0IsOdd);
+    const floating = remaining.filter((b) => !connected.has(cellKey(b.row, b.col)));
+    score += floating.length * 30;
 
-      // Bonus for potential floating bubbles
-      const connected = findConnectedBubbles(
-        tempBubbles.filter((b) => !matchGroup.includes(b)),
-        row0IsOdd,
-      );
-      const floatingCount = tempBubbles.filter(
-        (b) => !matchGroup.includes(b) && !connected.has(`${b.row},${b.col}`),
-      ).length;
-      score += floatingCount * 30;
+    // Danger awareness: reward clearing bubbles near the bottom of the stack
+    if (ai.dangerAwareness > 0) {
+      const nearBottom = [...matchGroup, ...floating].filter((b) => b.row >= lowestRow - 1).length;
+      score += nearBottom * 25 * ai.dangerAwareness;
     }
-  } else if (sameColorCount === 1) {
-    // Some bonus for 1 same color neighbor (building towards match)
+  } else if (matchGroup.length === 2) {
+    // Building towards a match
     score += 15;
   }
 
-  // Prefer higher positions (lower row numbers)
-  score -= row * 2;
+  // Prefer higher positions; skilled AIs care more about not growing the stack
+  score -= row * (2 + 3 * ai.dangerAwareness);
 
-  // Prefer center columns
-  const centerCol = config.COLS / 2;
-  const distFromCenter = Math.abs(col - centerCol);
-  score -= distFromCenter;
-
-  // Penalize positions too close to bottom
-  if (row > 10) {
-    score -= (row - 10) * 10;
-  }
+  // Slight preference for center columns
+  score -= Math.abs(col - config.COLS / 2);
 
   return score;
 }
 
 // Evaluate position for white bubble (targets color with most bubbles)
 function evaluateWhiteBubblePosition(row: number, bubbles: Bubble[]): number {
-  let score = 0;
-
-  // Find which color has the most normal bubbles
   const colorCounts: Record<string, number> = {};
   for (const b of bubbles) {
-    if (b.type === 'normal') {
-      colorCounts[b.color] = (colorCounts[b.color] || 0) + 1;
-    }
+    if (b.type === 'normal') colorCounts[b.color] = (colorCounts[b.color] || 0) + 1;
   }
-
-  // Find the target bubble at this position's neighbors
-  // We want to hit a bubble of the most common color
   const maxCount = Math.max(...Object.values(colorCounts), 0);
-  if (maxCount > 0) {
-    score += maxCount * 20;
-  }
-
-  // Prefer higher positions
-  score -= row * 2;
-
-  return score;
+  return maxCount * 20 - row * 2;
 }
 
-// Evaluate position for red bubble (targets row with most bubbles)
-function evaluateRedBubblePosition(row: number, bubbles: Bubble[]): number {
-  const rowBubbles = bubbles.filter((b) => b.row === row);
-  return rowBubbles.length * 25;
+// Evaluate red bubble shot: clears the row of the bubble it hits
+function evaluateRedBubblePosition(hit: Bubble | null, bubbles: Bubble[]): number {
+  const targetRow = hit ? hit.row : 0;
+  return bubbles.filter((b) => b.row === targetRow).length * 25;
 }
 
-// Evaluate position for black bubble (just needs to hit any normal bubble)
+// Evaluate black bubble shot: clears all normal bubbles wherever it lands
 function evaluateBlackBubblePosition(row: number, bubbles: Bubble[]): number {
-  const normalCount = bubbles.filter((b) => b.type === 'normal').length;
-  // Black bubble clears all normal bubbles, so the more the better
-  return normalCount * 15 - row * 2;
+  return bubbles.filter((b) => b.type === 'normal').length * 15 - row * 2;
 }
 
-// Unified evaluation function that handles all bubble types
-function evaluatePosition(
-  row: number,
-  col: number,
-  color: string,
+interface Candidate {
+  angle: number;
+  score: number;
+  row: number;
+  col: number;
+}
+
+// Simulate every sampled angle and score where the shot would land
+function collectCandidates(
   bubbles: Bubble[],
-  config: GameConfig,
   row0IsOdd: boolean,
-  bubbleType: BubbleType = 'normal',
-): number {
-  switch (bubbleType) {
-    case 'white':
-      return evaluateWhiteBubblePosition(row, bubbles);
-    case 'red':
-      return evaluateRedBubblePosition(row, bubbles);
-    case 'black':
-      return evaluateBlackBubblePosition(row, bubbles);
-    default:
-      return evaluateNormalPosition(row, col, color, bubbles, config, row0IsOdd);
+  bubbleColor: string,
+  bubbleType: BubbleType,
+  config: GameConfig,
+  ai: AIConfig,
+  samples: number,
+): Candidate[] {
+  const startX = config.canvasWidth / 2;
+  const startY = config.canvasHeight - SHOOTER_OFFSET_Y;
+  const step = (MAX_ANGLE - MIN_ANGLE) / (samples - 1);
+  const all: (Candidate & { bounces: number })[] = [];
+
+  for (let i = 0; i < samples; i++) {
+    const angle = MIN_ANGLE + i * step;
+    const landing = calculateLandingPosition(startX, startY, angle, bubbles, config, row0IsOdd);
+    if (!landing) continue;
+
+    let score: number;
+    switch (bubbleType) {
+      case 'white':
+        score = evaluateWhiteBubblePosition(landing.row, bubbles);
+        break;
+      case 'red':
+        score = evaluateRedBubblePosition(landing.collidedBubble, bubbles);
+        break;
+      case 'black':
+        score = evaluateBlackBubblePosition(landing.row, bubbles);
+        break;
+      default:
+        score = evaluateNormalPosition(
+          landing.row,
+          landing.col,
+          bubbleColor,
+          bubbles,
+          config,
+          row0IsOdd,
+          ai,
+        );
+    }
+    all.push({ angle, score, row: landing.row, col: landing.col, bounces: landing.bounces });
   }
+
+  if (ai.allowBounce) return all;
+  // Low-skill AIs only plan direct shots (fall back to anything if none exist)
+  const direct = all.filter((c) => c.bounces === 0);
+  return direct.length > 0 ? direct : all;
 }
 
-// Calculate the optimal shooting angle
+// Score of the best follow-up shot with the next bubble, after placing the current one
+function bestFollowUpScore(
+  state: BoardState,
+  cand: Candidate,
+  color: string,
+  nextColor: string,
+  config: GameConfig,
+  ai: AIConfig,
+): number {
+  const placed = createBubble(0, 0, color, config.BUBBLE_RADIUS, cand.row, cand.col, 'normal');
+  let bubbles = [...state.bubbles, placed];
+  const group = findMatchGroup(placed, bubbles, state.row0IsOdd);
+  if (group.length >= 3) {
+    const g = new Set(group);
+    bubbles = bubbles.filter((b) => !g.has(b));
+    const connected = findConnectedBubbles(bubbles, state.row0IsOdd);
+    bubbles = bubbles.filter((b) => connected.has(cellKey(b.row, b.col)));
+  }
+  // The follow-up simulation collides against pixel positions, so place it on the grid
+  const p = gridToPixel(cand.row, cand.col, state.row0IsOdd, config);
+  placed.x = p.x;
+  placed.y = p.y;
+
+  const follow = collectCandidates(
+    bubbles,
+    state.row0IsOdd,
+    nextColor,
+    'normal',
+    config,
+    ai,
+    LOOKAHEAD_SAMPLES,
+  );
+  return follow.reduce((m, c) => Math.max(m, c.score), 0);
+}
+
+// Pick a candidate: weighted among top-K, with an occasional deliberate mistake
+function pickCandidate(candidates: Candidate[], ai: AIConfig): Candidate | null {
+  if (candidates.length === 0) return null;
+
+  if (Math.random() < ai.mistakeChance) {
+    return candidates[Math.floor(Math.random() * candidates.length)]!;
+  }
+
+  const sorted = [...candidates].sort((a, b) => b.score - a.score);
+  // Collapse near-identical angles that land on the same cell so top-K means distinct shots
+  const distinct: Candidate[] = [];
+  const seen = new Set<string>();
+  for (const c of sorted) {
+    const key = cellKey(c.row, c.col);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    distinct.push(c);
+    if (distinct.length >= ai.topK) break;
+  }
+
+  const weights = distinct.map((_, i) => 1 / (i + 1));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let r = Math.random() * total;
+  for (let i = 0; i < distinct.length; i++) {
+    r -= weights[i]!;
+    if (r <= 0) return distinct[i]!;
+  }
+  return distinct[0]!;
+}
+
+// Calculate the shooting angle the AI intends to use (before aiming error)
 export function calculateOptimalAngle(
   state: BoardState,
   bubbleColor: string,
   config: GameConfig,
   bubbleType: BubbleType = 'normal',
+  ai: AIConfig = AI_PRESETS.hard,
 ): number {
-  const startX = config.canvasWidth / 2;
-  const startY = config.canvasHeight - 30;
+  const candidates = collectCandidates(
+    state.bubbles,
+    state.row0IsOdd,
+    bubbleColor,
+    bubbleType,
+    config,
+    ai,
+    NUM_SAMPLES,
+  );
 
-  // Sample angles from -PI+0.2 to -0.2 (shooting upward range)
-  const minAngle = -Math.PI + 0.2;
-  const maxAngle = -0.2;
-  const numSamples = 100;
-  const angleStep = (maxAngle - minAngle) / (numSamples - 1);
-
-  let bestAngle = -Math.PI / 2; // Default to straight up
-  let bestScore = -Infinity;
-
-  for (let i = 0; i < numSamples; i++) {
-    const angle = minAngle + i * angleStep;
-
-    const landing = calculateLandingPosition(
-      startX,
-      startY,
-      angle,
-      state.bubbles,
-      config,
-      state.row0IsOdd,
-    );
-
-    if (landing) {
-      // Check if position is valid (not occupied)
-      const isOccupied = state.bubbles.some((b) => b.row === landing.row && b.col === landing.col);
-
-      if (!isOccupied) {
-        const score = evaluatePosition(
-          landing.row,
-          landing.col,
-          bubbleColor,
-          state.bubbles,
-          config,
-          state.row0IsOdd,
-          bubbleType,
-        );
-
-        if (score > bestScore) {
-          bestScore = score;
-          bestAngle = angle;
-        }
-      }
+  if (ai.lookahead && bubbleType === 'normal' && state.nextBubbleColor) {
+    const top = [...candidates].sort((a, b) => b.score - a.score).slice(0, LOOKAHEAD_CANDIDATES);
+    for (const c of top) {
+      c.score += 0.5 * bestFollowUpScore(state, c, bubbleColor, state.nextBubbleColor, config, ai);
     }
   }
 
-  return bestAngle;
+  return pickCandidate(candidates, ai)?.angle ?? -Math.PI / 2;
 }
 
-// Apply randomness based on difficulty
+// Apply aiming error (normal distribution, std = angleErrorDeg)
 export function applyAngleRandomness(angle: number, config: AIConfig): number {
-  const randomOffset = (Math.random() - 0.5) * config.angleRandomness * Math.PI;
-  let newAngle = angle + randomOffset;
-
-  // Clamp to valid range
-  if (newAngle > -0.2) newAngle = -0.2;
-  if (newAngle < -Math.PI + 0.2) newAngle = -Math.PI + 0.2;
-
-  return newAngle;
+  const errorRad = (randomNormal() * config.angleErrorDeg * Math.PI) / 180;
+  return clampAngle(angle + errorRad);
 }
 
 // Main AI function to get shooting angle
@@ -261,46 +389,18 @@ export function getAIShootingAngle(
   if (!state.currentBubble) return -Math.PI / 2;
 
   const bubbleType = state.currentBubble.type || 'normal';
-  const optimalAngle = calculateOptimalAngle(state, state.currentBubble.color, config, bubbleType);
-  return applyAngleRandomness(optimalAngle, aiConfig);
+  const intended = calculateOptimalAngle(
+    state,
+    state.currentBubble.color,
+    config,
+    bubbleType,
+    aiConfig,
+  );
+  return applyAngleRandomness(intended, aiConfig);
 }
 
 // Get AI config based on opponent number (battle round)
 export function getAIConfigByOpponentNumber(opponentNumber: number): AIConfig {
-  let angleRandomness: number;
-  let minFireInterval: number;
-  let maxFireInterval: number;
-
-  if (opponentNumber <= 3) {
-    angleRandomness = 0.22; // ±20°
-    minFireInterval = 4600;
-    maxFireInterval = 9600;
-  } else if (opponentNumber <= 5) {
-    angleRandomness = 0.11; // ±10°
-    minFireInterval = 4000;
-    maxFireInterval = 8000;
-  } else if (opponentNumber <= 10) {
-    angleRandomness = 0.055; // ±5°
-    minFireInterval = 3500;
-    maxFireInterval = 7000;
-  } else if (opponentNumber <= 15) {
-    angleRandomness = 0.033; // ±3°
-    minFireInterval = 3000;
-    maxFireInterval = 5500;
-  } else if (opponentNumber <= 20) {
-    angleRandomness = 0; // ±0°
-    minFireInterval = 2500;
-    maxFireInterval = 4500;
-  } else {
-    angleRandomness = 0; // ±0°
-    minFireInterval = 2000;
-    maxFireInterval = 3500;
-  }
-
-  return {
-    difficulty: 'custom',
-    minFireInterval,
-    maxFireInterval,
-    angleRandomness,
-  };
+  const index = AI_LEVELS.findIndex((l) => opponentNumber <= l.upTo);
+  return levelToConfig(index === -1 ? AI_LEVELS.length - 1 : index, 'custom');
 }

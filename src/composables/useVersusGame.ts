@@ -6,16 +6,15 @@ import emitter3Src from 'src/assets/images/emitter/3.png';
 import emitter4Src from 'src/assets/images/emitter/4.png';
 import emitter5Src from 'src/assets/images/emitter/5.png';
 import { useRouter } from 'vue-router';
-import type { BoardState, GameConfig, AIConfig } from 'src/types/Game';
+import type { Bubble, BoardState, GameConfig, AIConfig } from 'src/types/Game';
 import type { Character, CardState } from 'src/types/Character';
 import {
   DEFAULT_CONFIG,
   createBoardState,
   drawBubble,
   drawTrackingBubble,
-  updateBubble,
+  stepShotBubble,
   attachBubble,
-  checkCollision,
   shootBubble,
   checkGameOver,
   findMatchGroup,
@@ -33,6 +32,7 @@ import {
   lightenColor,
   darkenColor,
   colorWithAlpha,
+  drawCachedSprite,
 } from 'src/composables/useBubbleGame';
 import {
   getNextFireDelay,
@@ -69,6 +69,7 @@ export interface UseVersusGameReturn {
   playerCards: Ref<CardState>;
   aiCards: Ref<CardState>;
   playerIdleCountdown: Ref<number>; // 0 = 隱藏, 1–6 = 距離自動發射剩餘秒數
+  lowPerformance: Ref<boolean>; // true when fps is too low — UI should drop expensive effects
   // Methods
   startBattle: () => void;
   cleanup: () => void;
@@ -93,6 +94,134 @@ function getEmitterImageIndex(characterId: number): number {
   if (characterId <= 8) return 2;
   if (characterId <= 12) return 3;
   return 4; // character 13
+}
+
+// Render the "next bubble" preview art centered at (0, 0) — cached as a sprite
+function renderPreview(ctx: CanvasRenderingContext2D, color: string, previewRadius: number): void {
+  const previewX = 0;
+  const previewY = 0;
+  ctx.save();
+
+  // 1. 外陰影 - 增加立體感
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 3;
+
+  // 2. 基底漸層 - 對角線漸層，帶透明度
+  const baseGradient = ctx.createLinearGradient(
+    previewX - previewRadius,
+    previewY - previewRadius,
+    previewX + previewRadius,
+    previewY + previewRadius,
+  );
+  baseGradient.addColorStop(0, colorWithAlpha(lightenColor(color, 30), 0.9));
+  baseGradient.addColorStop(0.5, colorWithAlpha(color, 0.85));
+  baseGradient.addColorStop(1, colorWithAlpha(darkenColor(color, 20), 0.9));
+
+  ctx.fillStyle = baseGradient;
+  ctx.beginPath();
+  ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Reset shadow
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+
+  // 3. 內部霧面光暈 - 中心放射漸層
+  const innerGlow = ctx.createRadialGradient(
+    previewX,
+    previewY - previewRadius * 0.2,
+    0,
+    previewX,
+    previewY,
+    previewRadius * 1.2,
+  );
+  innerGlow.addColorStop(0, 'rgba(255, 255, 255, 0.25)');
+  innerGlow.addColorStop(0.5, 'rgba(255, 255, 255, 0.08)');
+  innerGlow.addColorStop(1, 'transparent');
+
+  ctx.fillStyle = innerGlow;
+  ctx.beginPath();
+  ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4. 頂部折射高光 - 模擬玻璃反光
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
+  ctx.clip();
+
+  const topHighlight = ctx.createLinearGradient(
+    previewX,
+    previewY - previewRadius,
+    previewX,
+    previewY - previewRadius * 0.3,
+  );
+  topHighlight.addColorStop(0, 'rgba(255, 255, 255, 0.5)');
+  topHighlight.addColorStop(0.5, 'rgba(255, 255, 255, 0.2)');
+  topHighlight.addColorStop(1, 'transparent');
+
+  ctx.fillStyle = topHighlight;
+  const size = previewRadius * 2;
+  ctx.fillRect(previewX - previewRadius, previewY - previewRadius, size, previewRadius * 0.7);
+  ctx.restore();
+
+  // 5. 左側邊緣高光 - 側邊光線
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
+  ctx.clip();
+
+  const leftHighlight = ctx.createLinearGradient(
+    previewX - previewRadius,
+    previewY,
+    previewX - previewRadius * 0.5,
+    previewY,
+  );
+  leftHighlight.addColorStop(0, 'rgba(255, 255, 255, 0.3)');
+  leftHighlight.addColorStop(1, 'transparent');
+
+  ctx.fillStyle = leftHighlight;
+  ctx.fillRect(previewX - previewRadius, previewY - previewRadius, previewRadius * 0.5, size);
+  ctx.restore();
+
+  // 6. 右下角陰影 - 深度陰影
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
+  ctx.clip();
+
+  const bottomShadow = ctx.createLinearGradient(
+    previewX + previewRadius * 0.3,
+    previewY + previewRadius * 0.3,
+    previewX + previewRadius,
+    previewY + previewRadius,
+  );
+  bottomShadow.addColorStop(0, 'transparent');
+  bottomShadow.addColorStop(1, 'rgba(0, 0, 0, 0.15)');
+
+  ctx.fillStyle = bottomShadow;
+  ctx.fillRect(
+    previewX + previewRadius * 0.3,
+    previewY + previewRadius * 0.3,
+    previewRadius * 0.7,
+    previewRadius * 0.7,
+  );
+  ctx.restore();
+
+  ctx.restore();
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  age: number;
+  color: string;
 }
 
 interface FallingBubble {
@@ -143,11 +272,35 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
   let aiTargetAngle: number | null = null;
   let aiStartAngle = -Math.PI / 2;
   let aiAimingStartTime = 0;
-  const AI_AIM_DURATION = 400; // 瞄準動畫時間 (ms)
 
   // Keyboard control state
   const keysPressed = new Set<string>();
   const ANGLE_SPEED = 0.015; // 角度旋轉速度
+
+  // Low-performance auto mode: if the game can't hold ~40fps for a few seconds,
+  // halve particles and skip the heavy background GIF replays.
+  let lowPerformanceMode = false;
+  const lowPerformance = ref(false);
+  let fpsWindowStart = 0;
+  let fpsFrames = 0;
+  let slowWindows = 0;
+
+  function monitorFps(currentTime: number): void {
+    if (lowPerformanceMode) return;
+    if (!fpsWindowStart) fpsWindowStart = currentTime;
+    fpsFrames++;
+    const elapsed = currentTime - fpsWindowStart;
+    if (elapsed < 1000) return;
+    const fps = (fpsFrames * 1000) / elapsed;
+    slowWindows = fps < 40 ? slowWindows + 1 : 0;
+    if (slowWindows >= 3) {
+      lowPerformanceMode = true;
+      lowPerformance.value = true;
+      console.warn(`[perf] low fps (${fps.toFixed(0)}) — enabling low-performance mode`);
+    }
+    fpsWindowStart = currentTime;
+    fpsFrames = 0;
+  }
 
   // Game scale
   const gameScale = ref(1);
@@ -188,28 +341,53 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     gameScale.value = Math.min(scaleByHeight, scaleByWidth, 1);
   }
 
-  // Create particles effect - 使用 canvas 的 parent 作為粒子容器
+  // Pop particles, drawn on the canvas (was 8 DOM nodes per bubble — very slow on big clears)
+  const PARTICLE_LIFE = 600; // ms
+  const MAX_PARTICLES_PER_BOARD = 240;
+  let playerParticles: Particle[] = [];
+  let aiParticles: Particle[] = [];
+
   function createParticles(x: number, y: number, color: string, isPlayer: boolean): void {
-    const canvas = isPlayer ? playerCanvasRef.value : aiCanvasRef.value;
-    const container = canvas?.parentElement;
-    if (!container) return;
+    const list = isPlayer ? playerParticles : aiParticles;
+    if (list.length >= MAX_PARTICLES_PER_BOARD) return;
 
     // 對顏色做亮化以匹配泡泡視覺效果（跳過 rgba 格式）
     const particleColor = color.startsWith('rgba') ? color : lightenColor(color, 30);
-
-    for (let i = 0; i < 8; i++) {
-      const particle = document.createElement('div');
-      particle.className = 'particle';
-      particle.style.left = x + 'px';
-      particle.style.top = y + 'px';
-      particle.style.width = '10px';
-      particle.style.height = '10px';
-      particle.style.background = particleColor;
-      particle.style.setProperty('--dx', (Math.random() - 0.5) * 100 + 'px');
-      particle.style.setProperty('--dy', (Math.random() - 0.5) * 100 + 'px');
-      container.appendChild(particle);
-      setTimeout(() => particle.remove(), 600);
+    const count = lowPerformanceMode ? 4 : 8;
+    for (let i = 0; i < count; i++) {
+      list.push({
+        x,
+        y,
+        dx: (Math.random() - 0.5) * 100,
+        dy: (Math.random() - 0.5) * 100,
+        age: 0,
+        color: particleColor,
+      });
     }
+  }
+
+  // Ease-out move to (dx, dy) while shrinking and fading — matches the old CSS animation
+  function updateAndDrawParticles(
+    ctx: CanvasRenderingContext2D,
+    list: Particle[],
+    deltaTime: number,
+  ): Particle[] {
+    const alive: Particle[] = [];
+    for (const p of list) {
+      p.age += deltaTime;
+      const t = p.age / PARTICLE_LIFE;
+      if (t >= 1) continue;
+      const eased = 1 - (1 - t) * (1 - t);
+      const remaining = 1 - eased;
+      ctx.globalAlpha = remaining;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x + p.dx * eased, p.y + p.dy * eased, 5 * remaining, 0, Math.PI * 2);
+      ctx.fill();
+      alive.push(p);
+    }
+    ctx.globalAlpha = 1;
+    return alive;
   }
 
   // Check matches and remove floating bubbles
@@ -408,7 +586,6 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
           aiCardEffectPending = true;
         }
       }
-      console.log(`   🔵 Tracking bubble 碰撞清除 ${clearedCount} 個泡泡 (計入對方卡牌進度)`);
       return;
     }
 
@@ -447,7 +624,6 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
           aiCardEffectPending = true;
         }
       }
-      console.log(`   🔵 Tracking bubble 附著並清除 ${clearedCount} 個泡泡 (計入對方卡牌進度)`);
     } else {
       createParticles(tb.x, tb.y, tb.color, isPlayer);
     }
@@ -463,8 +639,6 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
   function applyCardEffect(isPlayer: boolean): void {
     const cardResult = gameStore.useCard(isPlayer);
     if (!cardResult) return;
-
-    console.log(`   ✅ 使用卡牌: ${cardResult.cardType}卡 (自己新增 ${cardResult.rows} 行)`);
 
     const targetState = isPlayer ? playerState : aiState;
     const targetCharacter = isPlayer ? playerCharacter : aiCharacter;
@@ -488,106 +662,41 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     nextColorRef: { value: string },
     isPlayer: boolean,
     character: Character,
+    collided: Bubble | null,
   ): boolean {
-    const result = attachBubble(state, config);
+    const result = attachBubble(state, config, collided);
     if (!result || !state.currentBubble) return false;
 
-    const attachedBubble = state.bubbles[state.bubbles.length - 1]!;
+    const attachedBubble = state.currentBubble;
     let clearedCount = processMatches(state, attachedBubble, isPlayer);
 
-    // Check if the attached bubble landed adjacent to a special (white/red/black) bubble
-    // and trigger that special bubble's effect
+    // If the attached bubble landed next to a special (white/red/black) bubble, trigger it
     const specialNeighbors = getNeighbors(attachedBubble, state.bubbles, state.row0IsOdd);
     for (const neighbor of specialNeighbors) {
+      let toRemove: Bubble[] | null = null;
+      let extra: Bubble[] = [];
       if (neighbor.type === 'white') {
-        // Clear all normal bubbles of the attached bubble's color, then remove the white neighbor
-        const targetColor = attachedBubble.color;
-        const toRemove = state.bubbles.filter(
-          (b) => b.color === targetColor && b.type === 'normal',
+        toRemove = state.bubbles.filter(
+          (b) => b.color === attachedBubble.color && b.type === 'normal',
         );
-        let specialCleared = 0;
-        for (const bubble of toRemove) {
-          const index = state.bubbles.indexOf(bubble);
-          if (index > -1) {
-            createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-            state.bubbles.splice(index, 1);
-            specialCleared++;
-          }
-        }
-        const whiteIndex = state.bubbles.indexOf(neighbor);
-        if (whiteIndex > -1) {
-          createParticles(neighbor.x, neighbor.y, neighbor.color, isPlayer);
-          state.bubbles.splice(whiteIndex, 1);
-        }
-        specialCleared += removeFloatingBubbles(state, isPlayer, true);
-        clearedCount += specialCleared;
-        break;
+        extra = [neighbor];
       } else if (neighbor.type === 'red') {
-        // Clear the entire row the red bubble occupies (red bubble is included in the row)
-        const toRemove = handleRedBubbleEffect(state, neighbor.row);
-        let specialCleared = 0;
-        for (const bubble of toRemove) {
-          const index = state.bubbles.indexOf(bubble);
-          if (index > -1) {
-            createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-            state.bubbles.splice(index, 1);
-            specialCleared++;
-          }
-        }
-        specialCleared += removeFloatingBubbles(state, isPlayer, true);
-        clearedCount += specialCleared;
-        break;
+        toRemove = handleRedBubbleEffect(state, neighbor.row);
       } else if (neighbor.type === 'black') {
-        // Clear all normal bubbles, then remove the black neighbor
-        const toRemove = handleBlackBubbleEffect(state);
-        let specialCleared = 0;
-        for (const bubble of toRemove) {
-          const index = state.bubbles.indexOf(bubble);
-          if (index > -1) {
-            createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-            state.bubbles.splice(index, 1);
-            specialCleared++;
-          }
-        }
-        const blackIndex = state.bubbles.indexOf(neighbor);
-        if (blackIndex > -1) {
-          createParticles(neighbor.x, neighbor.y, neighbor.color, isPlayer);
-          state.bubbles.splice(blackIndex, 1);
-        }
-        specialCleared += removeFloatingBubbles(state, isPlayer, true);
-        clearedCount += specialCleared;
+        toRemove = handleBlackBubbleEffect(state);
+        extra = [neighbor];
+      }
+      if (toRemove) {
+        clearedCount += removeBubbles(state, toRemove, isPlayer);
+        removeBubbles(state, extra, isPlayer);
+        clearedCount += removeFloatingBubbles(state, isPlayer, true);
         break;
       }
     }
 
-    const timestamp = Date.now();
-    const playerName = isPlayer ? 'Player' : 'AI';
-
-    // 記錄射擊前對方卡牌狀態（清除給對方）
-    const opponentName = isPlayer ? 'AI' : 'Player';
-    const cardsBefore = !isPlayer ? { ...gameStore.playerCards } : { ...gameStore.aiCards };
-    const progressBefore = !isPlayer ? gameStore.playerCardProgress : gameStore.aiCardProgress;
-
-    console.log(
-      `\n🎯 [${timestamp}] ====== ${playerName} 射擊完成 ======`,
-      `\n   清除泡泡數量: ${clearedCount}`,
-      `\n   對方(${opponentName})射擊前卡牌進度: ${progressBefore}/5`,
-      `\n   對方(${opponentName})射擊前卡牌: 黃=${cardsBefore.yellow} 紅=${cardsBefore.red} 紫=${cardsBefore.purple}`,
-    );
-
     if (clearedCount > 0) {
       gameStore.addClearedBubbles(clearedCount, !isPlayer);
       syncCards();
-
-      // 記錄射擊後對方卡牌狀態
-      const cardsAfter = !isPlayer ? { ...gameStore.playerCards } : { ...gameStore.aiCards };
-      const progressAfter = !isPlayer ? gameStore.playerCardProgress : gameStore.aiCardProgress;
-
-      console.log(
-        `   對方(${opponentName})射擊後卡牌進度: ${progressAfter}/5`,
-        `\n   對方(${opponentName})射擊後卡牌: 黃=${cardsAfter.yellow} 紅=${cardsAfter.red} 紫=${cardsAfter.purple}`,
-        `\n   對方獲得新卡牌: ${cardsAfter.yellow - cardsBefore.yellow > 0 ? '✅ 黃卡+' + (cardsAfter.yellow - cardsBefore.yellow) : ''}${cardsAfter.red - cardsBefore.red > 0 ? '✅ 紅卡+' + (cardsAfter.red - cardsBefore.red) : ''}${cardsAfter.purple - cardsBefore.purple > 0 ? '✅ 紫卡+' + (cardsAfter.purple - cardsBefore.purple) : ''}`,
-      );
     }
 
     if (checkGameOver(state, config.canvasHeight)) {
@@ -597,21 +706,116 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
 
     // Set pending flag after every shot — card effect fires after tracking bubbles finish
     // (cards trigger on every shot regardless of whether bubbles were cleared)
-    console.log(`   設定卡牌 pending (清除 ${clearedCount} 個泡泡)`);
     if (isPlayer) {
-      playerShotClearedCount = clearedCount; // initialize for this shot (tracking bubbles will accumulate)
+      playerShotClearedCount = clearedCount; // tracking bubbles will accumulate onto this
       playerCardEffectPending = true;
     } else {
       aiShotClearedCount = clearedCount;
       aiCardEffectPending = true;
     }
 
+    finishShot(state, nextColorRef, character);
+    return false;
+  }
+
+  // Remove a list of bubbles from the board with particles; returns how many were removed
+  function removeBubbles(state: BoardState, list: Bubble[], isPlayer: boolean): number {
+    if (list.length === 0) return 0;
+    const toRemove = new Set(list);
+    let removed = 0;
+    for (const b of list) createParticles(b.x, b.y, b.color, isPlayer);
+    state.bubbles = state.bubbles.filter((b) => {
+      if (toRemove.has(b)) {
+        removed++;
+        return false;
+      }
+      return true;
+    });
+    return removed;
+  }
+
+  // Record cleared bubbles for a special-bubble shot and queue the card effect
+  function commitSpecialClear(clearedCount: number, isPlayer: boolean): void {
+    if (clearedCount <= 0) return;
+    gameStore.addClearedBubbles(clearedCount, !isPlayer);
+    syncCards();
+    if (isPlayer) {
+      playerShotClearedCount = clearedCount;
+      playerCardEffectPending = true;
+    } else {
+      aiShotClearedCount = clearedCount;
+      aiCardEffectPending = true;
+    }
+  }
+
+  function finishShot(
+    state: BoardState,
+    nextColorRef: { value: string },
+    character: Character,
+  ): void {
     state.currentBubble = null;
     state.isAnimating = false;
     createNewBubbleFromCharacter(state, config, character);
     nextColorRef.value = state.nextBubbleColor;
+  }
 
-    return false;
+  /**
+   * Work out what a shot that involves a special bubble clears.
+   * `toRemove` counts toward cleared bubbles; `extra` (the triggered special itself) does not.
+   * Returns null when the shot should simply attach to the grid.
+   */
+  function getSpecialRemoval(
+    state: BoardState,
+    hit: Bubble | null,
+  ): { toRemove: Bubble[]; extra: Bubble[] } | null {
+    const shot = state.currentBubble;
+    if (!shot) return null;
+
+    // Shot is a red bubble: clear the row it hit (row 0 if it hit the ceiling)
+    if (shot.type === 'red') {
+      return { toRemove: handleRedBubbleEffect(state, hit ? hit.row : 0), extra: [] };
+    }
+    // Shot is a black bubble: clear all normal bubbles
+    if (shot.type === 'black') {
+      return { toRemove: handleBlackBubbleEffect(state), extra: [] };
+    }
+    // Shot is white and hit a normal bubble: clear that color
+    if (shot.type === 'white' && hit?.type === 'normal') {
+      return { toRemove: handleWhiteBubbleEffect(state, hit), extra: [] };
+    }
+    // Normal shot hit a white bubble: clear all of the shot's color, plus the white bubble
+    if (hit?.type === 'white' && shot.type === 'normal') {
+      const toRemove = state.bubbles.filter((b) => b.color === shot.color && b.type === 'normal');
+      return { toRemove, extra: [hit] };
+    }
+    // Hit a red bubble: clear its row (includes the red bubble)
+    if (hit?.type === 'red') {
+      return { toRemove: handleRedBubbleEffect(state, hit.row), extra: [] };
+    }
+    // Hit a black bubble: clear all normal bubbles, plus the black bubble
+    if (hit?.type === 'black') {
+      return { toRemove: handleBlackBubbleEffect(state), extra: [hit] };
+    }
+    // White shot hit the ceiling or an obstacle: clear the most common normal color
+    if (shot.type === 'white') {
+      const colorCounts = new Map<string, number>();
+      for (const b of state.bubbles) {
+        if (b.type === 'normal') colorCounts.set(b.color, (colorCounts.get(b.color) ?? 0) + 1);
+      }
+      let targetColor: string | null = null;
+      let maxCount = 0;
+      for (const [color, count] of colorCounts) {
+        if (count > maxCount) {
+          maxCount = count;
+          targetColor = color;
+        }
+      }
+      const toRemove = targetColor
+        ? state.bubbles.filter((b) => b.color === targetColor && b.type === 'normal')
+        : [];
+      return { toRemove, extra: [] };
+    }
+    return null;
   }
 
   // Update game state for a board
@@ -625,325 +829,17 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     if (state.isGameOver) return;
 
     if (state.currentBubble && state.isAnimating) {
-      updateBubble(state.currentBubble, config.canvasWidth, deltaTime);
-
-      const collision = checkCollision(state);
+      const collision = stepShotBubble(state.currentBubble, state.bubbles, config, deltaTime);
       if (collision.hasCollision) {
-        const currentType = state.currentBubble.type;
-
-        if (currentType === 'white' && collision.collidedBubble?.type === 'normal') {
-          const toRemove = handleWhiteBubbleEffect(state, collision.collidedBubble);
-          let clearedCount = 0;
-          for (const bubble of toRemove) {
-            const index = state.bubbles.indexOf(bubble);
-            if (index > -1) {
-              createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-              state.bubbles.splice(index, 1);
-              clearedCount++;
-            }
-          }
+        const special = getSpecialRemoval(state, collision.collidedBubble);
+        if (special) {
+          let clearedCount = removeBubbles(state, special.toRemove, isPlayer);
+          removeBubbles(state, special.extra, isPlayer);
           clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-          }
-          // Set pending flag — card effect fires after tracking bubbles finish
-          if (clearedCount > 0) {
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
-        } else if (currentType === 'red' && collision.collidedBubble) {
-          const landingRow = Math.floor(
-            (state.currentBubble.y - 20) / (config.BUBBLE_RADIUS * 1.7),
-          );
-          const toRemove = handleRedBubbleEffect(state, landingRow);
-          let clearedCount = 0;
-          for (const bubble of toRemove) {
-            const index = state.bubbles.indexOf(bubble);
-            if (index > -1) {
-              createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-              state.bubbles.splice(index, 1);
-              clearedCount++;
-            }
-          }
-          clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-          }
-          // Set pending flag — card effect fires after tracking bubbles finish
-          if (clearedCount > 0) {
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
-        } else if (currentType === 'black' && collision.collidedBubble) {
-          const toRemove = handleBlackBubbleEffect(state);
-          let clearedCount = 0;
-          for (const bubble of toRemove) {
-            const index = state.bubbles.indexOf(bubble);
-            if (index > -1) {
-              createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-              state.bubbles.splice(index, 1);
-              clearedCount++;
-            }
-          }
-          clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-          }
-          // Set pending flag — card effect fires after tracking bubbles finish
-          if (clearedCount > 0) {
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
-        } else if (collision.collidedBubble?.type === 'white' && currentType === 'normal') {
-          const targetColor = state.currentBubble.color;
-          const toRemove = state.bubbles.filter(
-            (b) => b.color === targetColor && b.type === 'normal',
-          );
-          let clearedCount = 0;
-          for (const bubble of toRemove) {
-            const index = state.bubbles.indexOf(bubble);
-            if (index > -1) {
-              createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-              state.bubbles.splice(index, 1);
-              clearedCount++;
-            }
-          }
-          const whiteIndex = state.bubbles.indexOf(collision.collidedBubble);
-          if (whiteIndex > -1) {
-            createParticles(
-              collision.collidedBubble.x,
-              collision.collidedBubble.y,
-              collision.collidedBubble.color,
-              isPlayer,
-            );
-            state.bubbles.splice(whiteIndex, 1);
-          }
-          clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-          }
-          // Set pending flag — card effect fires after tracking bubbles finish
-          if (clearedCount > 0) {
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
-        } else if (collision.collidedBubble?.type === 'red') {
-          const toRemove = handleRedBubbleEffect(state, collision.collidedBubble.row);
-          let clearedCount = 0;
-          for (const bubble of toRemove) {
-            const index = state.bubbles.indexOf(bubble);
-            if (index > -1) {
-              createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-              state.bubbles.splice(index, 1);
-              clearedCount++;
-            }
-          }
-          clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-          }
-          // Set pending flag — card effect fires after tracking bubbles finish
-          if (clearedCount > 0) {
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
-        } else if (collision.collidedBubble?.type === 'black') {
-          const toRemove = handleBlackBubbleEffect(state);
-          let clearedCount = 0;
-          for (const bubble of toRemove) {
-            const index = state.bubbles.indexOf(bubble);
-            if (index > -1) {
-              createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-              state.bubbles.splice(index, 1);
-              clearedCount++;
-            }
-          }
-          const blackIndex = state.bubbles.indexOf(collision.collidedBubble);
-          if (blackIndex > -1) {
-            createParticles(
-              collision.collidedBubble.x,
-              collision.collidedBubble.y,
-              collision.collidedBubble.color,
-              isPlayer,
-            );
-            state.bubbles.splice(blackIndex, 1);
-          }
-          clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-          }
-          // Set pending flag — card effect fires after tracking bubbles finish
-          if (clearedCount > 0) {
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
-        } else if (currentType === 'white') {
-          // White bubble hits top wall or non-normal bubble — find most common normal color and clear it
-          const colorCounts = new Map<string, number>();
-          for (const b of state.bubbles) {
-            if (b.type === 'normal') {
-              colorCounts.set(b.color, (colorCounts.get(b.color) ?? 0) + 1);
-            }
-          }
-          let targetColor: string | null = null;
-          let maxCount = 0;
-          for (const [color, count] of colorCounts) {
-            if (count > maxCount) {
-              maxCount = count;
-              targetColor = color;
-            }
-          }
-          let clearedCount = 0;
-          if (targetColor) {
-            const toRemove = state.bubbles.filter(
-              (b) => b.color === targetColor && b.type === 'normal',
-            );
-            for (const bubble of toRemove) {
-              const index = state.bubbles.indexOf(bubble);
-              if (index > -1) {
-                createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-                state.bubbles.splice(index, 1);
-                clearedCount++;
-              }
-            }
-          }
-          clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
-        } else if (currentType === 'red') {
-          // Red bubble hits top wall (collidedBubble is null) — clear the landing row
-          const landingRow = Math.floor(
-            (state.currentBubble.y - 20) / (config.BUBBLE_RADIUS * 1.7),
-          );
-          const toRemove = handleRedBubbleEffect(state, landingRow);
-          let clearedCount = 0;
-          for (const bubble of toRemove) {
-            const index = state.bubbles.indexOf(bubble);
-            if (index > -1) {
-              createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-              state.bubbles.splice(index, 1);
-              clearedCount++;
-            }
-          }
-          clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
-        } else if (currentType === 'black') {
-          // Black bubble hits top wall (collidedBubble is null) — clear all normal bubbles
-          const toRemove = handleBlackBubbleEffect(state);
-          let clearedCount = 0;
-          for (const bubble of toRemove) {
-            const index = state.bubbles.indexOf(bubble);
-            if (index > -1) {
-              createParticles(bubble.x, bubble.y, bubble.color, isPlayer);
-              state.bubbles.splice(index, 1);
-              clearedCount++;
-            }
-          }
-          clearedCount += removeFloatingBubbles(state, isPlayer, true);
-          if (clearedCount > 0) {
-            gameStore.addClearedBubbles(clearedCount, !isPlayer);
-            syncCards();
-            if (isPlayer) {
-              playerShotClearedCount = clearedCount;
-              playerCardEffectPending = true;
-            } else {
-              aiShotClearedCount = clearedCount;
-              aiCardEffectPending = true;
-            }
-          }
-          state.currentBubble = null;
-          state.isAnimating = false;
-          createNewBubbleFromCharacter(state, config, character);
-          nextColorRef.value = state.nextBubbleColor;
+          commitSpecialClear(clearedCount, isPlayer);
+          finishShot(state, nextColorRef, character);
         } else {
-          handleBubbleAttach(state, nextColorRef, isPlayer, character);
+          handleBubbleAttach(state, nextColorRef, isPlayer, character, collision.collidedBubble);
         }
       }
     }
@@ -1019,119 +915,19 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
       const previewX = shooterX + 87; // 發射器右側
       const previewY = shooterY + 27; // 下移
 
-      ctx.save();
-
-      // 1. 外陰影 - 增加立體感
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
-      ctx.shadowBlur = 6;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 3;
-
-      // 2. 基底漸層 - 對角線漸層，帶透明度
-      const baseGradient = ctx.createLinearGradient(
-        previewX - previewRadius,
-        previewY - previewRadius,
-        previewX + previewRadius,
-        previewY + previewRadius,
-      );
-      baseGradient.addColorStop(0, colorWithAlpha(lightenColor(state.nextBubbleColor, 30), 0.9));
-      baseGradient.addColorStop(0.5, colorWithAlpha(state.nextBubbleColor, 0.85));
-      baseGradient.addColorStop(1, colorWithAlpha(darkenColor(state.nextBubbleColor, 20), 0.9));
-
-      ctx.fillStyle = baseGradient;
-      ctx.beginPath();
-      ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Reset shadow
-      ctx.shadowColor = 'transparent';
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
-
-      // 3. 內部霧面光暈 - 中心放射漸層
-      const innerGlow = ctx.createRadialGradient(
-        previewX,
-        previewY - previewRadius * 0.2,
-        0,
+      const nextColor = state.nextBubbleColor;
+      drawCachedSprite(
+        ctx,
+        `p|${nextColor}|${previewRadius}`,
         previewX,
         previewY,
-        previewRadius * 1.2,
+        previewRadius,
+        1,
+        1,
+        (sctx) => {
+          renderPreview(sctx, nextColor, previewRadius);
+        },
       );
-      innerGlow.addColorStop(0, 'rgba(255, 255, 255, 0.25)');
-      innerGlow.addColorStop(0.5, 'rgba(255, 255, 255, 0.08)');
-      innerGlow.addColorStop(1, 'transparent');
-
-      ctx.fillStyle = innerGlow;
-      ctx.beginPath();
-      ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 4. 頂部折射高光 - 模擬玻璃反光
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
-      ctx.clip();
-
-      const topHighlight = ctx.createLinearGradient(
-        previewX,
-        previewY - previewRadius,
-        previewX,
-        previewY - previewRadius * 0.3,
-      );
-      topHighlight.addColorStop(0, 'rgba(255, 255, 255, 0.5)');
-      topHighlight.addColorStop(0.5, 'rgba(255, 255, 255, 0.2)');
-      topHighlight.addColorStop(1, 'transparent');
-
-      ctx.fillStyle = topHighlight;
-      const size = previewRadius * 2;
-      ctx.fillRect(previewX - previewRadius, previewY - previewRadius, size, previewRadius * 0.7);
-      ctx.restore();
-
-      // 5. 左側邊緣高光 - 側邊光線
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
-      ctx.clip();
-
-      const leftHighlight = ctx.createLinearGradient(
-        previewX - previewRadius,
-        previewY,
-        previewX - previewRadius * 0.5,
-        previewY,
-      );
-      leftHighlight.addColorStop(0, 'rgba(255, 255, 255, 0.3)');
-      leftHighlight.addColorStop(1, 'transparent');
-
-      ctx.fillStyle = leftHighlight;
-      ctx.fillRect(previewX - previewRadius, previewY - previewRadius, previewRadius * 0.5, size);
-      ctx.restore();
-
-      // 6. 右下角陰影 - 深度陰影
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(previewX, previewY, previewRadius, 0, Math.PI * 2);
-      ctx.clip();
-
-      const bottomShadow = ctx.createLinearGradient(
-        previewX + previewRadius * 0.3,
-        previewY + previewRadius * 0.3,
-        previewX + previewRadius,
-        previewY + previewRadius,
-      );
-      bottomShadow.addColorStop(0, 'transparent');
-      bottomShadow.addColorStop(1, 'rgba(0, 0, 0, 0.15)');
-
-      ctx.fillStyle = bottomShadow;
-      ctx.fillRect(
-        previewX + previewRadius * 0.3,
-        previewY + previewRadius * 0.3,
-        previewRadius * 0.7,
-        previewRadius * 0.7,
-      );
-      ctx.restore();
-
-      ctx.restore();
     }
 
     // 繪製發射中的泡泡（在箭頭上層，isAnimating 時亦需繪製）
@@ -1183,7 +979,7 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     // 正在瞄準中 - 執行角度動畫
     if (aiTargetAngle !== null) {
       const elapsed = currentTime - aiAimingStartTime;
-      const progress = Math.min(elapsed / AI_AIM_DURATION, 1);
+      const progress = Math.min(elapsed / aiConfig.aimDuration, 1);
 
       // easeOutQuad 緩動
       const eased = 1 - (1 - progress) * (1 - progress);
@@ -1212,10 +1008,12 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
   // Main game loop
   function gameLoop(currentTime: number): void {
     if (!lastFrameTime) lastFrameTime = currentTime;
-    const deltaTime = currentTime - lastFrameTime;
+    // Cap delta so a lag spike / tab switch can't teleport bubbles
+    const deltaTime = Math.min(currentTime - lastFrameTime, 50);
     lastFrameTime = currentTime;
 
     if (!playerCharacter || !aiCharacter) return;
+    monitorFps(currentTime);
 
     if (!gameOverDetected) {
       // Update keyboard angle (長按左右鍵控制)
@@ -1254,7 +1052,7 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
         playerShotClearedCount = 0;
         // bg.gif + fire.gif trigger when >= 5 bubbles cleared
         if (count >= 5) {
-          if (replayBackgroundGif) {
+          if (replayBackgroundGif && !lowPerformanceMode) {
             console.log(`   🎬 Player GIF 動畫！(消除 ${count} 顆 >= 5)`);
             replayBackgroundGif(true);
           }
@@ -1270,7 +1068,7 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
         aiShotClearedCount = 0;
         // bg.gif + fire.gif trigger when >= 5 bubbles cleared
         if (count >= 5) {
-          if (replayBackgroundGif) {
+          if (replayBackgroundGif && !lowPerformanceMode) {
             console.log(`   🎬 AI GIF 動畫！(消除 ${count} 顆 >= 5)`);
             replayBackgroundGif(false);
           }
@@ -1349,6 +1147,12 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
 
     drawBoard(playerCtx, playerState, currentTime, playerCharacter);
     drawBoard(aiCtx, aiState, currentTime, aiCharacter);
+    if (playerParticles.length > 0) {
+      playerParticles = updateAndDrawParticles(playerCtx, playerParticles, deltaTime);
+    }
+    if (aiParticles.length > 0) {
+      aiParticles = updateAndDrawParticles(aiCtx, aiParticles, deltaTime);
+    }
 
     // 繪製掉落泡泡動畫（覆蓋在棋盤上層）
     if (playerFallingBubbles.length > 0) {
@@ -1464,12 +1268,23 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     gameOverDetected = false;
     playerFallingBubbles = [];
     aiFallingBubbles = [];
+    playerParticles = [];
+    aiParticles = [];
     playerIdleCountdown.value = 0;
     playerCardEffectPending = false;
     aiCardEffectPending = false;
     playerShotClearedCount = 0;
     aiShotClearedCount = 0;
     syncCards();
+  }
+
+  // Opponent number drives AI difficulty. In dev, `?aiLevel=N` forces a specific opponent number.
+  function getOpponentNumber(): number {
+    if (process.env.DEV) {
+      const forced = Number(new URLSearchParams(window.location.search).get('aiLevel'));
+      if (forced > 0) return forced;
+    }
+    return gameStore.battleStats.winStreak + 1;
   }
 
   // Start battle with characters from store
@@ -1484,8 +1299,7 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     }
 
     // Set AI difficulty based on opponent number
-    const opponentNumber = gameStore.battleStats.winStreak + 1;
-    aiConfig = getAIConfigByOpponentNumber(opponentNumber);
+    aiConfig = getAIConfigByOpponentNumber(getOpponentNumber());
 
     setTimeout(() => {
       const playerCanvas = playerCanvasRef.value;
@@ -1529,6 +1343,8 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     aiState.currentBubble = null;
     playerFallingBubbles = [];
     aiFallingBubbles = [];
+    playerParticles = [];
+    aiParticles = [];
     if (playerCtx) playerCtx.clearRect(0, 0, config.canvasWidth, config.canvasHeight);
     if (aiCtx) aiCtx.clearRect(0, 0, config.canvasWidth, config.canvasHeight);
 
@@ -1541,8 +1357,7 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     gameStore.setOpponentName(opponent.name);
 
     // Update AI difficulty based on new opponent number
-    const opponentNumber = gameStore.battleStats.winStreak + 1;
-    aiConfig = getAIConfigByOpponentNumber(opponentNumber);
+    aiConfig = getAIConfigByOpponentNumber(getOpponentNumber());
 
     // Background GIFs are now handled by <img> tags in VersusPlayingPage.vue
     // The page component will reactively update the background when currentOpponent changes
@@ -1609,6 +1424,7 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
     playerCards,
     aiCards,
     playerIdleCountdown,
+    lowPerformance,
     startBattle,
     cleanup,
     calculateScale,

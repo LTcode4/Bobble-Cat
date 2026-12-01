@@ -71,6 +71,7 @@ interface Props {
   soundPaths?: string[];
   videoPaths?: string[];
   modelPaths?: string[];
+  excludePatterns?: string[];
   enableImages?: boolean;
   enableFonts?: boolean;
   enableSounds?: boolean;
@@ -105,6 +106,7 @@ const props = withDefaults(defineProps<Props>(), {
   soundPaths: () => ['/public'],
   videoPaths: () => ['/public'],
   modelPaths: () => [],
+  excludePatterns: () => [],
   enableImages: true,
   enableFonts: true,
   enableSounds: true,
@@ -136,6 +138,7 @@ const { isLoaded, hasError, progress, errors, result, percentage, load, reset } 
     soundPaths: props.soundPaths,
     videoPaths: props.videoPaths,
     modelPaths: props.modelPaths,
+    excludePatterns: props.excludePatterns,
     enableImages: props.enableImages,
     enableFonts: props.enableFonts,
     enableSounds: props.enableSounds,

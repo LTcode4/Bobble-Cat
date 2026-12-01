@@ -49,7 +49,7 @@ const gameOverLetters = 'GAME OVER'.split('');
 // 動態載入玩家角色背景圖片（靜態 bg.png）
 const backgroundImage = computed(() => {
   if (!gameStore.playerCharacter) {
-    return new URL('../assets/images/bg.png', import.meta.url).href; // 預設背景
+    return new URL('../assets/images/bg.webp', import.meta.url).href; // 預設背景
   }
   const characterId = gameStore.playerCharacter.id;
   try {
@@ -58,7 +58,7 @@ const backgroundImage = computed(() => {
     return new URL(`../assets/images/${characterId}/bg.${extension}`, import.meta.url).href;
   } catch {
     console.warn(`⚠️ 無法載入角色 ${characterId} 的背景圖片`);
-    return new URL('../assets/images/bg.png', import.meta.url).href; // 載入失敗時使用預設背景
+    return new URL('../assets/images/bg.webp', import.meta.url).href; // 載入失敗時使用預設背景
   }
 });
 

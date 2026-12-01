@@ -33,6 +33,8 @@ export interface PreloaderOptions {
   videoPaths?: string[];
   /** 要載入的 3D 模型路徑，例如 ['/public/3Dmodel'] */
   modelPaths?: string[];
+  /** 排除的資源路徑 (正規表示式字串)，符合者不預載，改由遊戲中按需載入 */
+  excludePatterns?: string[];
   /** 是否載入圖片，預設 true */
   enableImages?: boolean;
   /** 是否載入字體，預設 true */

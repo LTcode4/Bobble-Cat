@@ -24,21 +24,16 @@ function getBackgroundImage(id: number): string {
 
 // Import all character background GIF images using Vite's glob import
 // Using 'as: url' to import GIF files as URLs (Vite handles asset processing)
-const bgGifImages = import.meta.glob<string>('../assets/images/*/bg.gif', {
+const bgGifImages = import.meta.glob<string>('../assets/images/*/bg.webp', {
   eager: true,
   as: 'url',
 });
 
-// Debug: Log all loaded GIF paths
-console.log('🔍 Loaded bgGif paths:', Object.keys(bgGifImages));
-console.log('🔍 Sample bgGif values:', Object.entries(bgGifImages).slice(0, 3));
-
 // Helper function to get background GIF image by character ID
 function getBackgroundGifImage(id: number): string {
-  const path = `../assets/images/${id}/bg.gif`;
+  const path = `../assets/images/${id}/bg.webp`;
   // When using 'as: url', the value is the URL string directly (no .default)
   const result = bgGifImages[path] || ''; // Returns empty string if not found
-  console.log(`🔍 getBackgroundGifImage(${id}):`, { path, found: !!bgGifImages[path], result });
   return result;
 }
 
@@ -75,44 +70,44 @@ function getBottomBackgroundImage(id: number): string {
 }
 
 // Import character state GIF images using Vite's glob import
-const defaultGifImages = import.meta.glob<string>('../assets/images/*/default.gif', {
+const defaultGifImages = import.meta.glob<string>('../assets/images/*/default.webp', {
   eager: true,
   as: 'url',
 });
 
-const fireGifImages = import.meta.glob<string>('../assets/images/*/fire.gif', {
+const fireGifImages = import.meta.glob<string>('../assets/images/*/fire.webp', {
   eager: true,
   as: 'url',
 });
 
-const winGifImages = import.meta.glob<string>('../assets/images/*/win.gif', {
+const winGifImages = import.meta.glob<string>('../assets/images/*/win.webp', {
   eager: true,
   as: 'url',
 });
 
-const dieGifImages = import.meta.glob<string>('../assets/images/*/die.gif', {
+const dieGifImages = import.meta.glob<string>('../assets/images/*/die.webp', {
   eager: true,
   as: 'url',
 });
 
 // Helper functions to get character state GIF by ID
 export function getDefaultGif(id: number): string {
-  const path = `../assets/images/${id}/default.gif`;
+  const path = `../assets/images/${id}/default.webp`;
   return defaultGifImages[path] || '';
 }
 
 export function getFireGif(id: number): string {
-  const path = `../assets/images/${id}/fire.gif`;
+  const path = `../assets/images/${id}/fire.webp`;
   return fireGifImages[path] || '';
 }
 
 export function getWinGif(id: number): string {
-  const path = `../assets/images/${id}/win.gif`;
+  const path = `../assets/images/${id}/win.webp`;
   return winGifImages[path] || '';
 }
 
 export function getDieGif(id: number): string {
-  const path = `../assets/images/${id}/die.gif`;
+  const path = `../assets/images/${id}/die.webp`;
   return dieGifImages[path] || '';
 }
 
