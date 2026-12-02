@@ -75,7 +75,7 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage();
 page.on('console', (m) => m.text().startsWith('cat ') && console.log(m.text()));
 await page.goto(
-  `http://localhost:${port}/?ids=${idsArg}&n=${countArg}${process.env.BAKE_DEBUG ? '&debug=1' : ''}`,
+  `http://localhost:${port}/?ids=${idsArg}&n=${countArg}${process.env.BAKE_DEBUG ? '&debug=1' : ''}${process.env.BAKE_WHISKERS ? '&whiskers=1' : ''}`,
 );
 await page.waitForFunction('window.__done === true', { timeout: 30 * 60 * 1000 });
 const error = await page.evaluate(() => window.__error);

@@ -174,17 +174,13 @@ const playerRank = computed(() => {
 // 動態載入玩家角色背景圖片
 const backgroundImage = computed(() => {
   if (!gameStore.playerCharacter) {
-    return 'https://picsum.photos/1920/1080'; // 預設背景
+    return new URL('../assets/images/bg.webp', import.meta.url).href; // 預設背景
   }
-  const characterId = gameStore.playerCharacter.id;
-  try {
-    // 優先使用靜態背景 bg-still.webp，如果不存在則使用動態 bg.webp
-    const extension = characterId === 10 ? 'gif' : 'jpg';
-    return new URL(`../assets/images/${characterId}/bg.${extension}`, import.meta.url).href;
-  } catch {
-    console.warn(`⚠️ 無法載入角色 ${characterId} 的背景圖片`);
-    return 'https://picsum.photos/1920/1080'; // 載入失敗時使用預設背景
-  }
+  // 使用角色資料裡已打包好的背景網址（靜態 bg-still.webp；角色 10 使用動態 bg.webp），
+  // 不自行拼檔名，避免改檔名或格式後圖片不見
+  const character = gameStore.playerCharacter;
+  const url = character.id === 10 ? character.bgGif : character.gameBg;
+  return url || new URL('../assets/images/bg.webp', import.meta.url).href; // 找不到時使用預設背景
 });
 
 function restartGame(): void {

@@ -3,8 +3,8 @@
  *
  * Each character is a cloud of ~30k surface particles baked from the original 3D model
  * (see scripts/bake-cat-particles). Every particle stores a position, normal, fur color and
- * size, and is drawn by a small custom shader as a lit, sphere-shaded dot. Whiskers are baked
- * as tiny "strand" particles so they read as fine lines. Packed at 9 bytes per particle, a cat
+ * size, and is drawn by a small custom shader as a lit, sphere-shaded dot. Whiskers are left
+ * out by the bake (it can keep them as tiny "strand" particles, see below). Packed at 9 bytes per particle, a cat
  * is ~264KB instead of a ~1MB GLB + 2MB Draco decoder.
  *
  * Binary layout (little endian):

@@ -6,8 +6,8 @@
  *  1. Oversample the surface (MeshSurfaceSampler) with a prefiltered texture color
  *  2. Drop samples no outside view can see (interior geometry)
  *  3. Grid-thin to an even ~N particles (random drops would punch holes)
- *  4. Find whiskers (thin triangles sticking out, sparse line-like points) and keep them as
- *     tiny "strand" particles so they draw as fine lines instead of blobs
+ *  4. Find whiskers (thin triangles sticking out, sparse line-like points) and remove them
+ *     (or keep them as tiny "strand" particles with ?whiskers=1)
  *  5. Clean up the surface: drop isolated strays, recolor lone outlier colors
  *  6. Per-particle size from local density (capped), then quantize to 9 bytes per particle
  *
@@ -528,9 +528,76 @@ async function bakeOne(id: number): Promise<string> {
     chosen = surfaceOnly;
     console.log(`cat ${id}: ${moved} line-like points drawn as strands, ${dropped} strays dropped`);
   }
-  const nSurface = chosen.length;
-  const surfaceK5 = k5Of(chosen);
-  chosen = chosen.concat(strands);
+  let nSurface = chosen.length;
+  let surfaceK5 = k5Of(chosen);
+  // Whiskers are left out: even as tiny particles they read as noise around the face.
+  // Bake with ?whiskers=1 to keep them as fine strand particles.
+  if (params.get('whiskers')) chosen = chosen.concat(strands);
+  else {
+    // Whisker roots crowd together on the muzzle and pass as surface: give surface particles
+    // next to a removed whisker the colour of the face around them (no hole, no dark clump)
+    const near = spacing0 * 1.2,
+      gridSize = spacing0 * 3;
+    const cell = (q: THREE.Vector3, size: number) =>
+      `${Math.floor(q.x / size)},${Math.floor(q.y / size)},${Math.floor(q.z / size)}`;
+    const strandGrid = new Map<string, THREE.Vector3[]>();
+    for (const st of strands) {
+      const k = cell(st.p, gridSize);
+      (strandGrid.get(k) ?? strandGrid.set(k, []).get(k)!).push(st.p);
+    }
+    const nearStrand = (q: THREE.Vector3, radius: number): boolean => {
+      const r2 = radius * radius;
+      const gx = Math.floor(q.x / gridSize),
+        gy = Math.floor(q.y / gridSize),
+        gz = Math.floor(q.z / gridSize);
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++)
+            for (const o of strandGrid.get(`${gx + dx},${gy + dy},${gz + dz}`) ?? [])
+              if (o.distanceToSquared(q) < r2) return true;
+      return false;
+    };
+    // Enlarged particles right next to a whisker are its root sticking out of the face: drop
+    const keep = chosen.map(
+      (rec, i) => !(surfaceK5[i]! / spacing0 / 1.25 > 1.0 && nearStrand(rec.p, spacing0 * 3)),
+    );
+    const droppedRoots = keep.filter((k) => !k).length;
+    chosen = chosen.filter((_, i) => keep[i]);
+    surfaceK5 = surfaceK5.filter((_, i) => keep[i]);
+    nSurface = chosen.length;
+    const tainted = chosen.map((rec) => nearStrand(rec.p, near));
+    const far = spacing0 * 3,
+      far2 = far * far;
+    const surfGrid = new Map<string, number[]>();
+    chosen.forEach((rec, i) => {
+      if (tainted[i]) return;
+      const k = cell(rec.p, far);
+      (surfGrid.get(k) ?? surfGrid.set(k, []).get(k)!).push(i);
+    });
+    let recolored = 0;
+    chosen = chosen.map((rec, i) => {
+      if (!tainted[i]) return rec;
+      const gx = Math.floor(rec.p.x / far),
+        gy = Math.floor(rec.p.y / far),
+        gz = Math.floor(rec.p.z / far);
+      const cs: [number, number, number][] = [];
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++)
+            for (const j of surfGrid.get(`${gx + dx},${gy + dy},${gz + dz}`) ?? []) {
+              const o = chosen[j]!;
+              if (o.p.distanceToSquared(rec.p) < far2 && o.n.dot(rec.n) > 0.2) cs.push(o.c);
+            }
+      if (cs.length < 3) return rec;
+      const med = (k: 0 | 1 | 2) => cs.map((c) => c[k]).sort((x, y) => x - y)[cs.length >> 1]!;
+      recolored++;
+      return { ...rec, c: [med(0), med(1), med(2)] as [number, number, number] };
+    });
+    console.log(
+      `cat ${id}: ${strands.length} whisker/strand particles removed, ` +
+        `${droppedRoots} root particles dropped, ${recolored} recolored`,
+    );
+  }
   count = chosen.length;
   const radii = new Uint8Array(count);
   surfaceK5.forEach((k, i) => {
