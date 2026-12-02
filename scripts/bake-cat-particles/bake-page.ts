@@ -6,8 +6,12 @@
  *  1. Oversample the surface (MeshSurfaceSampler) with a prefiltered texture color
  *  2. Drop samples no outside view can see (interior geometry)
  *  3. Grid-thin to an even ~N particles (random drops would punch holes)
- *  4. Clean up: remove isolated strands (whiskers), recolor lone outlier colors
- *  5. Per-particle size from local density, then quantize to 9 bytes per particle
+ *  4. Find whiskers (thin triangles sticking out, sparse line-like points) and keep them as
+ *     tiny "strand" particles so they draw as fine lines instead of blobs
+ *  5. Clean up the surface: drop isolated strays, recolor lone outlier colors
+ *  6. Per-particle size from local density (capped), then quantize to 9 bytes per particle
+ *
+ * Debug: BAKE_DEBUG=1 node bake.mjs … colors strands red and enlarged particles blue.
  */
 /* eslint-disable */
 import * as THREE from 'three';
@@ -17,7 +21,11 @@ import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.j
 
 const params = new URLSearchParams(location.search);
 const ids = (params.get('ids') ?? '1').split(',').map(Number);
-const count = Number(params.get('n') ?? 20000);
+const TOTAL = Number(params.get('n') ?? 20000);
+// Strand particles are drawn at this fraction of a surface particle (stored size, see catParticles)
+const STRAND_SIZE = 0.15;
+// Largest a sparse surface particle may grow (relative to typical spacing); bigger reads as blobs
+const SIZE_MAX = Number(params.get('smax') ?? 1.45);
 
 const draco = new DRACOLoader();
 draco.setDecoderPath('/draco/');
@@ -148,6 +156,15 @@ async function bakeOne(id: number): Promise<string> {
   const sampler = new MeshSurfaceSampler(m).build();
   // Surface area in world units (for point sizing): sum of triangle areas after the world transform
   let area = 0;
+  // Per triangle: world corners + longest edge + area, to find thin "strand" triangles later
+  const tris: {
+    a: THREE.Vector3;
+    b: THREE.Vector3;
+    c: THREE.Vector3;
+    i: number[];
+    len: number;
+    area: number;
+  }[] = [];
   {
     const g = m.geometry;
     const pa = g.attributes.position!;
@@ -165,7 +182,10 @@ async function bakeOne(id: number): Promise<string> {
       b.fromBufferAttribute(pa, i1).applyMatrix4(m.matrixWorld);
       cc.fromBufferAttribute(pa, i2).applyMatrix4(m.matrixWorld);
       tri.set(a, b, cc);
-      area += tri.getArea();
+      const ta = tri.getArea();
+      area += ta;
+      const len = Math.max(a.distanceTo(b), b.distanceTo(cc), cc.distanceTo(a));
+      tris.push({ a: a.clone(), b: b.clone(), c: cc.clone(), i: [i0, i1, i2], len, area: ta });
     }
   }
   const p = new THREE.Vector3(),
@@ -175,7 +195,7 @@ async function bakeOne(id: number): Promise<string> {
   const normalMat = new THREE.Matrix3().getNormalMatrix(m.matrixWorld);
   // Even coverage: oversample, then keep one candidate per grid cell (per facing direction)
   const isVisible = buildVisibility(m);
-  const candidates = count * 4;
+  const candidates = TOTAL * 4;
   let hidden = 0;
   type Rec = { p: THREE.Vector3; n: THREE.Vector3; c: [number, number, number] };
   const all: Rec[] = [];
@@ -192,12 +212,109 @@ async function bakeOne(id: number): Promise<string> {
     const rec = { p: wp, n: wn, c: bilinear(u, v) };
     all.push(rec);
   }
+  // Strands (whiskers, thin tufts) get only a few samples, so the surface cleanup would drop
+  // them as noise, and sizing them like surface particles turns them into blobs. Find samples
+  // with few neighbours in the dense set and keep them separately as tiny particles.
+  let strands: Rec[] = [];
+  let surface: Rec[] = all;
+  {
+    const r = Math.sqrt(area / TOTAL) * 1.5,
+      r2 = r * r;
+    const grid = new Map<string, number[]>();
+    const keyOf = (q: THREE.Vector3) =>
+      `${Math.floor(q.x / r)},${Math.floor(q.y / r)},${Math.floor(q.z / r)}`;
+    all.forEach((rec, i) => {
+      const k = keyOf(rec.p);
+      (grid.get(k) ?? grid.set(k, []).get(k)!).push(i);
+    });
+    const surfaceNeighbours = (q: THREE.Vector3): number => {
+      const gx = Math.floor(q.x / r),
+        gy = Math.floor(q.y / r),
+        gz = Math.floor(q.z / r);
+      let k = 0;
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++)
+            for (const j of grid.get(`${gx + dx},${gy + dy},${gz + dz}`) ?? [])
+              if (all[j]!.p.distanceToSquared(q) < r2) k++;
+      return k;
+    };
+    const nbCount = all.map((rec) => surfaceNeighbours(rec.p));
+    const sorted = [...nbCount].sort((a, b) => a - b);
+    const threshold = sorted[Math.floor(sorted.length / 2)]! * Number(params.get('strand') ?? 0.18);
+    const isStrand = nbCount.map((v) => v < threshold);
+    surface = all.filter((_, i) => !isStrand[i]);
+    const strandCandidates = all.filter((_, i) => isStrand[i]);
+    // Area-weighted sampling barely touches whiskers, so sample thin triangles along their length
+    const spacing = Math.sqrt(area / TOTAL);
+    const uvAttr = m.geometry.attributes.uv as THREE.BufferAttribute;
+    const ua = new THREE.Vector2(),
+      ub = new THREE.Vector2(),
+      uc = new THREE.Vector2();
+    let thinCount = 0;
+    for (const t of tris) {
+      const height = (2 * t.area) / t.len;
+      if (!(height < spacing * Number(params.get('thinh') ?? 0.15) && t.len > spacing * 0.3))
+        continue;
+      thinCount++;
+      const fn = new THREE.Vector3()
+        .subVectors(t.b, t.a)
+        .cross(new THREE.Vector3().subVectors(t.c, t.a))
+        .normalize();
+      ua.fromBufferAttribute(uvAttr, t.i[0]!);
+      ub.fromBufferAttribute(uvAttr, t.i[1]!);
+      uc.fromBufferAttribute(uvAttr, t.i[2]!);
+      const steps = Math.ceil(t.len / (spacing * 0.35));
+      for (let k = 0; k < steps; k++) {
+        let w1 = Math.random(),
+          w2 = Math.random();
+        if (w1 + w2 > 1) {
+          w1 = 1 - w1;
+          w2 = 1 - w2;
+        }
+        const w0 = 1 - w1 - w2;
+        const wp = new THREE.Vector3()
+          .addScaledVector(t.a, w0)
+          .addScaledVector(t.b, w1)
+          .addScaledVector(t.c, w2);
+        // Sliver triangles inside the fur surface aren't strands: keep only samples that stick out
+        if (surfaceNeighbours(wp) >= threshold) continue;
+        if (!isVisible(wp, fn) && !isVisible(wp, fn.clone().negate())) continue;
+        const u = ua.x * w0 + ub.x * w1 + uc.x * w2,
+          v = ua.y * w0 + ub.y * w1 + uc.y * w2;
+        strandCandidates.push({
+          p: wp,
+          n: fn.clone(),
+          c: bilinear(((u % 1) + 1) % 1, ((v % 1) + 1) % 1),
+        });
+      }
+    }
+    // One particle per fine cell so strands stay thin lines instead of clumps
+    const fine = r * 0.3;
+    const seen = new Set<string>();
+    for (const rec of strandCandidates) {
+      const q = rec.p;
+      const k = `${Math.floor(q.x / fine)},${Math.floor(q.y / fine)},${Math.floor(q.z / fine)}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      strands.push(rec);
+    }
+    const maxStrands = Math.floor(TOTAL * 0.08);
+    if (strands.length > maxStrands) {
+      strands.sort(() => Math.random() - 0.5);
+      strands = strands.slice(0, maxStrands);
+    }
+    console.log(
+      `cat ${id}: ${strands.length} strand particles (${thinCount} thin triangles, density threshold ${threshold.toFixed(1)})`,
+    );
+  }
+  let count = TOTAL - strands.length;
   // Grid thinning; grow the cell until about `count` cells are occupied so nothing has to be
   // randomly dropped afterwards (random drops are what punch holes in the surface)
   const thin = (cell: number) => {
     const kept = new Map<string, Rec>();
     const extra: Rec[] = [];
-    for (const rec of all) {
+    for (const rec of surface) {
       const wn = rec.n,
         wp = rec.p;
       const ax =
@@ -294,8 +411,7 @@ async function bakeOne(id: number): Promise<string> {
     while (chosen.length < count) chosen.push(cleaned[Math.floor(Math.random() * cleaned.length)]!);
   }
   // Per-particle size: distance to the 5th nearest same-facing neighbour, so particles in
-  // sparse spots grow to cover small gaps. Points far from any neighbours are stray strands
-  // (whiskers etc.) and are removed instead of being blown up.
+  // sparse spots grow to cover small gaps.
   const spacing0 = Math.sqrt(area / count);
   const k5Of = (list: Rec[]): number[] => {
     const rad = spacing0 * 3;
@@ -322,19 +438,110 @@ async function bakeOne(id: number): Promise<string> {
       return d[4] ?? rad;
     });
   };
+  // How line-like each point's neighbourhood is (0 = flat surface, 1 = a single line), from the
+  // eigenvalues of the neighbour covariance. Whisker points line up; fur surface spreads in 2D.
+  const linearityOf = (list: Rec[]): number[] => {
+    const rad = spacing0 * 2.5,
+      rad2 = rad * rad;
+    const grid = new Map<string, number[]>();
+    list.forEach((rec, i) => {
+      const k = `${Math.floor(rec.p.x / rad)},${Math.floor(rec.p.y / rad)},${Math.floor(rec.p.z / rad)}`;
+      (grid.get(k) ?? grid.set(k, []).get(k)!).push(i);
+    });
+    return list.map((rec) => {
+      const gx = Math.floor(rec.p.x / rad),
+        gy = Math.floor(rec.p.y / rad),
+        gz = Math.floor(rec.p.z / rad);
+      const pts: THREE.Vector3[] = [];
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++)
+            for (const j of grid.get(`${gx + dx},${gy + dy},${gz + dz}`) ?? []) {
+              const q = list[j]!.p;
+              if (q.distanceToSquared(rec.p) < rad2) pts.push(q);
+            }
+      if (pts.length < 3) return 1; // isolated: treat as a strand
+      const mean = new THREE.Vector3();
+      for (const q of pts) mean.add(q);
+      mean.divideScalar(pts.length);
+      let xx = 0,
+        yy = 0,
+        zz = 0,
+        xy = 0,
+        yz = 0,
+        xz = 0;
+      for (const q of pts) {
+        const x = q.x - mean.x,
+          y = q.y - mean.y,
+          z = q.z - mean.z;
+        xx += x * x;
+        yy += y * y;
+        zz += z * z;
+        xy += x * y;
+        yz += y * z;
+        xz += x * z;
+      }
+      // Eigenvalues of the symmetric 3x3 covariance (closed form)
+      const p1 = xy * xy + yz * yz + xz * xz;
+      const q0 = (xx + yy + zz) / 3;
+      const p2 = (xx - q0) ** 2 + (yy - q0) ** 2 + (zz - q0) ** 2 + 2 * p1;
+      if (p2 < 1e-20) return 0;
+      const pp = Math.sqrt(p2 / 6);
+      const b00 = (xx - q0) / pp,
+        b11 = (yy - q0) / pp,
+        b22 = (zz - q0) / pp;
+      const b01 = xy / pp,
+        b12 = yz / pp,
+        b02 = xz / pp;
+      const det =
+        b00 * (b11 * b22 - b12 * b12) -
+        b01 * (b01 * b22 - b12 * b02) +
+        b02 * (b01 * b12 - b11 * b02);
+      const phi = Math.acos(Math.max(-1, Math.min(1, det / 2))) / 3;
+      const l1 = q0 + 2 * pp * Math.cos(phi);
+      const l3 = q0 + 2 * pp * Math.cos(phi + (2 * Math.PI) / 3);
+      const l2 = 3 * q0 - l1 - l3;
+      return l1 > 0 ? (l1 - l2) / l1 : 0;
+    });
+  };
+  // Sparse surface points grow to cover small gaps; line-like or stray points (whiskers, fur
+  // strands) are drawn tiny instead — blowing them up is what made blobs around the face.
   {
     const k5 = k5Of(chosen);
-    const before = chosen.length;
-    const good = chosen.filter((_, i) => k5[i]! / spacing0 < 2.2);
-    chosen = good.slice();
-    while (chosen.length < count) chosen.push(good[Math.floor(Math.random() * good.length)]!);
-    console.log(`cat ${id}: removed ${before - good.length} stray points`);
+    const lin = linearityOf(chosen);
+    const linMax = Number(params.get('lin') ?? 0.8);
+    const surfaceOnly: Rec[] = [];
+    let moved = 0,
+      dropped = 0;
+    chosen.forEach((rec, i) => {
+      const sparse = k5[i]! / spacing0;
+      const lineLike = sparse > 0.9 && lin[i]! > linMax;
+      if (lineLike) {
+        strands.push(rec); // whisker: drawn tiny
+        moved++;
+      } else if (sparse >= 2.2) {
+        dropped++; // lone stray: drawing it at any size shows as a speck or a blob
+      } else surfaceOnly.push(rec);
+    });
+    chosen = surfaceOnly;
+    console.log(`cat ${id}: ${moved} line-like points drawn as strands, ${dropped} strays dropped`);
   }
+  const nSurface = chosen.length;
+  const surfaceK5 = k5Of(chosen);
+  chosen = chosen.concat(strands);
+  count = chosen.length;
   const radii = new Uint8Array(count);
-  k5Of(chosen).forEach((k, i) => {
-    const rel = Math.min(1.6, Math.max(0.6, k / spacing0 / 1.25)); // 1.0 ~ typical spacing
+  surfaceK5.forEach((k, i) => {
+    const rel = Math.min(SIZE_MAX, Math.max(0.6, k / spacing0 / 1.25)); // 1.0 ~ typical spacing
     radii[i] = Math.round(rel * 64);
   });
+  for (let i = nSurface; i < count; i++) radii[i] = Math.round(STRAND_SIZE * 64);
+  if (params.get('debug')) {
+    // Debug view: strands red, enlarged surface particles blue
+    chosen = chosen.map((r, i) =>
+      i >= nSurface ? { ...r, c: [255, 0, 0] } : radii[i]! > 64 ? { ...r, c: [0, 80, 255] } : r,
+    );
+  }
   (window as any).__stats = (window as any).__stats || {};
   (window as any).__stats[id] = { cells: kept.size, count, hidden, candidates };
   console.log(

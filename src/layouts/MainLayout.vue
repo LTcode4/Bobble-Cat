@@ -17,7 +17,8 @@
             :enable-videos="enableVideos"
             :fonts="fonts"
             :logo-src="logoSrc"
-            @loaded="onPreloadLoaded">
+            @loaded="onPreloadLoaded"
+            @revealed="isContentRevealed = true">
             <template #loading="{ percentage }">
               <div class="paw-loader">
                 <div class="paw-loader__paw">
@@ -40,7 +41,7 @@
         <template v-if="isPreloadDone">
           <!-- Persistent speaker toggle -->
           <button class="music-toggle-btn" @click="toggleMusic">
-            <q-icon :name="isSoundEnabled ? 'volume_up' : 'volume_off'" size="1.8cqw" />
+            <q-icon :name="isSoundEnabled ? matVolumeUp : matVolumeOff" size="1.8cqw" />
           </button>
 
           <!-- One-time consent modal -->
@@ -79,12 +80,16 @@
 </template>
 
 <script setup lang="ts">
+import { matVolumeOff, matVolumeUp } from '@quasar/extras/material-icons';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import ResourceLoader from 'src/components/ResourceLoader.vue';
 import ScreenTooSmall from 'src/components/versus/ScreenTooSmall.vue';
 import BgMusicConsent from 'src/components/BgMusicConsent.vue';
 import VersionHistoryModal from 'src/components/VersionHistoryModal.vue';
+import { CHARACTERS, getDefaultGif, getFireGif, getWinGif, getDieGif } from 'src/data/characters';
+import { prefetchCatViewer } from 'src/utils/catData';
+import { warmInBackground } from 'src/utils/replayableImage';
 import {
   playBgMusic,
   clearBgMusic,
@@ -152,11 +157,13 @@ const props = withDefaults(
 const layoutClass = computed(() => `layout-${props.layout}`);
 
 // 預載入完成狀態（enablePreload=false 時視為已完成）
-const isPreloadDone = ref(props.enablePreload);
+const isPreloadDone = ref(!props.enablePreload);
 
 // 延遲顯示提示文字（20 秒後才出現）
 const showDelayedHint = ref(false);
 let delayedHintTimer: ReturnType<typeof setTimeout> | null = null;
+
+let backgroundPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 
 function onPreloadLoaded(): void {
   isPreloadDone.value = true;
@@ -164,10 +171,27 @@ function onPreloadLoaded(): void {
     clearTimeout(delayedHintTimer);
     delayedHintTimer = null;
   }
+  // The home page is up: quietly fetch what later pages need, so the select page's 3D cat
+  // and the battle animations show without waiting
+  backgroundPrefetchTimer = setTimeout(() => {
+    prefetchCatViewer();
+    warmInBackground(
+      CHARACTERS.flatMap((c) => [
+        getDefaultGif(c.id),
+        getFireGif(c.id),
+        c.bgGif,
+        getWinGif(c.id),
+        getDieGif(c.id),
+      ]),
+    );
+  }, 1000);
 }
 
-// Consent modal
+// Consent modal: asked once, only after preloading finishes and the home page is showing
 const showConsentModal = ref(false);
+let consentAsked = false;
+// Set once the loading screen has finished fading out (always true without preloading)
+const isContentRevealed = ref(!props.enablePreload);
 
 // Version history modal
 const showVersionModal = ref(false);
@@ -215,6 +239,17 @@ watch(
   { immediate: true },
 );
 
+watch(
+  [isContentRevealed, () => route.path],
+  ([revealed, path]) => {
+    if (revealed && path === '/' && !consentAsked) {
+      consentAsked = true;
+      showConsentModal.value = true;
+    }
+  },
+  { immediate: true },
+);
+
 // Screen size check
 const windowWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 0);
 const windowHeight = ref(typeof window !== 'undefined' ? window.innerHeight : 0);
@@ -232,7 +267,6 @@ function handleResize(): void {
 onMounted(() => {
   handleResize();
   window.addEventListener('resize', handleResize);
-  showConsentModal.value = true;
   if (props.enablePreload) {
     delayedHintTimer = setTimeout(() => {
       showDelayedHint.value = true;
@@ -242,6 +276,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', handleResize);
+  if (backgroundPrefetchTimer !== null) clearTimeout(backgroundPrefetchTimer);
   cleanupBgMusic();
   if (delayedHintTimer !== null) {
     clearTimeout(delayedHintTimer);

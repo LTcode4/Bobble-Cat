@@ -1,10 +1,11 @@
 /**
  * 3D particle cats.
  *
- * Each character is a cloud of ~20k surface particles baked from the original 3D model
- * (see scripts/bake-cat-particles). Every particle stores a position, normal and fur color,
- * and is drawn by a small custom shader as a lit, sphere-shaded dot. Packed at 8 bytes per
- * particle, a cat is ~160KB instead of a ~1MB GLB + 2MB Draco decoder.
+ * Each character is a cloud of ~30k surface particles baked from the original 3D model
+ * (see scripts/bake-cat-particles). Every particle stores a position, normal, fur color and
+ * size, and is drawn by a small custom shader as a lit, sphere-shaded dot. Whiskers are baked
+ * as tiny "strand" particles so they read as fine lines. Packed at 9 bytes per particle, a cat
+ * is ~264KB instead of a ~1MB GLB + 2MB Draco decoder.
  *
  * Binary layout (little endian):
  *   0  'CATP' magic        4  u8 version (1)     8  u32 count
@@ -12,7 +13,8 @@
  *   32 u8 x3N positions (0..255 across `scale`)
  *      u8 x2N normals (octahedral)
  *      u8 x3N colors (sRGB)
- *      u8 x N  particle size, /64 (version 2+): bigger where the surface is sparse
+ *      u8 x N  particle size, /64 (version 2+): bigger where the surface is sparse;
+ *              < 0.4 marks a strand particle (whiskers) drawn tiny and never back-face hidden
  */
 import * as THREE from 'three';
 
@@ -41,19 +43,23 @@ void main() {
   // Back-facing particles sit behind the visible surface; drop them so they can't
   // peek through the gaps between front particles (only once assembled)
   vec3 toCam = normalize(-mv.xyz);
-  vHide = step(dot(n, toCam), -0.05) * step(0.999, t);
+  // Strand particles (whiskers, aSize < 0.4) are thin lines seen from both sides: never hidden
+  float isStrand = step(aSize, 0.4);
+  vHide = step(dot(n, toCam), -0.05) * step(0.999, t) * (1.0 - isStrand);
 
   // Fur colors already contain baked shading, so the lighting here is gentle:
   // a key light, a little wrap, and a cool rim to pop the silhouette.
   vec3 keyDir = normalize(vec3(0.45, 0.75, 0.6));
   float key = max(dot(n, keyDir), 0.0);
   float rim = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0);
-  vLight = 0.95 + 0.22 * key;
+  vLight = mix(0.95 + 0.22 * key, 1.0, isStrand);
   vRim = rim;
   vColor = color;
 
   float twinkle = 1.0 + 0.06 * sin(uTime * 2.2 + aSeed * 60.0);
-  gl_PointSize = uPointScale * aSize * twinkle / -mv.z;
+  float ps = uPointScale * aSize * twinkle / -mv.z;
+  // Keep strands at least one pixel so whiskers don't flicker out, but never bigger than tiny
+  gl_PointSize = mix(ps, max(ps, 1.0), isStrand);
   gl_Position = projectionMatrix * mv;
 }
 `;

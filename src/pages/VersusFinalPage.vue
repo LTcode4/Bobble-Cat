@@ -147,10 +147,10 @@ import { useGameStore } from 'src/stores/game-store';
 import ZoomOut from 'src/components/ZoomOut.vue';
 // three.js is large: load the 3D viewer separately
 const Model3DViewer = defineAsyncComponent(() => import('src/components/versus/Model3DViewer.vue'));
-import no1Img from 'src/assets/images/no1.png';
-import no2Img from 'src/assets/images/no2.png';
-import no3Img from 'src/assets/images/no3.png';
-import noImg from 'src/assets/images/no.png';
+import no1Img from 'src/assets/images/no1.webp';
+import no2Img from 'src/assets/images/no2.webp';
+import no3Img from 'src/assets/images/no3.webp';
+import noImg from 'src/assets/images/no.webp';
 
 function getRankImage(rank: number): string {
   if (rank === 1) return no1Img;
@@ -178,7 +178,7 @@ const backgroundImage = computed(() => {
   }
   const characterId = gameStore.playerCharacter.id;
   try {
-    // 優先使用 bg.jpg，如果不存在則使用 bg.gif
+    // 優先使用靜態背景 bg-still.webp，如果不存在則使用動態 bg.webp
     const extension = characterId === 10 ? 'gif' : 'jpg';
     return new URL(`../assets/images/${characterId}/bg.${extension}`, import.meta.url).href;
   } catch {

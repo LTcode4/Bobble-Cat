@@ -18,7 +18,7 @@
             <button
               class="nav-button flex h-12 w-12 items-center justify-center rounded-full bg-[#ffffff80]"
               @click="prevSlide">
-              <q-icon name="chevron_left" size="35px" class="text-primary" />
+              <q-icon :name="matChevronLeft" size="35px" class="text-primary" />
             </button>
           </ZoomOut>
           <div class="flex-1">
@@ -28,7 +28,7 @@
             <button
               class="nav-button flex h-12 w-12 items-center justify-center rounded-full bg-[#ffffff80]"
               @click="nextSlide">
-              <q-icon name="chevron_right" size="35px" class="text-primary" />
+              <q-icon :name="matChevronRight" size="35px" class="text-primary" />
             </button>
           </ZoomOut>
         </div>
@@ -68,6 +68,7 @@
 </template>
 
 <script setup lang="ts">
+import { matChevronLeft, matChevronRight } from '@quasar/extras/material-icons';
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import bgImg from '../assets/images/bg.webp';
 import { useRouter } from 'vue-router';
@@ -88,7 +89,7 @@ const inputRef = ref<HTMLInputElement | null>(null);
 
 // Carousel state
 const currentIndex = ref(0);
-const images = [1, 2, 3, 4, 5].map((i) => `/images/description/${i}.png`);
+const images = [1, 2, 3, 4, 5].map((i) => `/images/description/${i}.webp`);
 
 const currentImage = computed(() => images[currentIndex.value]);
 

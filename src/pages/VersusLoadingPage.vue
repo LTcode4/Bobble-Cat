@@ -53,7 +53,7 @@ const backgroundImage = computed(() => {
   }
   const characterId = gameStore.playerCharacter.id;
   try {
-    // 使用靜態 bg.jpg（角色 10 使用 bg.gif）
+    // 使用靜態背景 bg-still.webp（角色 10 使用動態 bg.webp）
     const extension = characterId === 10 ? 'gif' : 'jpg';
     return new URL(`../assets/images/${characterId}/bg.${extension}`, import.meta.url).href;
   } catch {

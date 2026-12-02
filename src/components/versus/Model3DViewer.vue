@@ -11,29 +11,11 @@ import {
   disposeCatParticles,
   type CatParticles,
 } from 'src/utils/catParticles';
+import { loadCatBuffer } from 'src/utils/catData';
 
 const props = defineProps<{
   characterId: number; // 角色 ID (1-13)
 }>();
-
-// Baked particle data per character (~270KB each), fetched only when that cat is shown
-const CAT_DATA = import.meta.glob<string>('/src/assets/cats/*.bin', {
-  query: '?url',
-  import: 'default',
-});
-const bufferCache = new Map<number, Promise<ArrayBuffer>>();
-
-function loadCatBuffer(id: number): Promise<ArrayBuffer> {
-  let pending = bufferCache.get(id);
-  if (!pending) {
-    const loader = CAT_DATA[`/src/assets/cats/${id}.bin`];
-    if (!loader) return Promise.reject(new Error(`No particle data for cat ${id}`));
-    pending = loader().then((url) => fetch(url).then((res) => res.arrayBuffer()));
-    pending.catch(() => bufferCache.delete(id));
-    bufferCache.set(id, pending);
-  }
-  return pending;
-}
 
 const ASSEMBLE_MS = 1100; // particles fly in and form the cat
 
