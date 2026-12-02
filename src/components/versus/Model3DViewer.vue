@@ -1,5 +1,5 @@
 <template>
-  <div ref="containerRef" class="relative h-full overflow-hidden" />
+  <div ref="containerRef" class="relative h-full" />
 </template>
 
 <script setup lang="ts">
@@ -18,6 +18,16 @@ const props = defineProps<{
 }>();
 
 const ASSEMBLE_MS = 1100; // particles fly in and form the cat
+// The canvas is this much larger than its box (centered, click-through) so the particle cloud
+// can spread past the box while assembling instead of being cut off by a rectangle
+const OVERSCAN = 1.8;
+const BASE_FOV = 45; // field of view of the box itself
+const CANVAS_FOV =
+  (2 * Math.atan(OVERSCAN * Math.tan(THREE.MathUtils.degToRad(BASE_FOV / 2))) * 180) / Math.PI;
+
+function canvasSize(el: HTMLElement): [number, number] {
+  return [Math.round(el.clientWidth * OVERSCAN), Math.round(el.clientHeight * OVERSCAN)];
+}
 
 const containerRef = ref<HTMLDivElement | null>(null);
 
@@ -40,7 +50,7 @@ function initScene(): void {
   scene.background = null; // Transparent background
 
   camera = new THREE.PerspectiveCamera(
-    45,
+    CANVAS_FOV,
     containerRef.value.clientWidth / containerRef.value.clientHeight,
     0.1,
     1000,
@@ -49,8 +59,18 @@ function initScene(): void {
   camera.lookAt(0, 0, 0);
 
   renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-  renderer.setSize(containerRef.value.clientWidth, containerRef.value.clientHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(...canvasSize(containerRef.value), false);
+  const style = renderer.domElement.style;
+  const offset = `${(-(OVERSCAN - 1) / 2) * 100}%`;
+  Object.assign(style, {
+    position: 'absolute',
+    left: offset,
+    top: offset,
+    width: `${OVERSCAN * 100}%`,
+    height: `${OVERSCAN * 100}%`,
+    pointerEvents: 'none',
+  });
   // Same tone mapping the original model renders used, so particle colors match them
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.5;
@@ -128,12 +148,11 @@ function animate(): void {
 function handleResize(): void {
   if (!containerRef.value || !camera || !renderer) return;
 
-  const width = containerRef.value.clientWidth;
-  const height = containerRef.value.clientHeight;
+  const [width, height] = canvasSize(containerRef.value);
 
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
-  renderer.setSize(width, height);
+  renderer.setSize(width, height, false);
   updateParticleSize();
 }
 

@@ -24,6 +24,8 @@ const ids = (params.get('ids') ?? '1').split(',').map(Number);
 const TOTAL = Number(params.get('n') ?? 20000);
 // Strand particles are drawn at this fraction of a surface particle (stored size, see catParticles)
 const STRAND_SIZE = 0.15;
+// Size of small-detail particles (dots / strokes that differ from their surroundings)
+const DETAIL_SIZE = Number(params.get('detail') ?? 0.6);
 // Largest a sparse surface particle may grow (relative to typical spacing); bigger reads as blobs
 const SIZE_MAX = Number(params.get('smax') ?? 1.45);
 
@@ -536,6 +538,45 @@ async function bakeOne(id: number): Promise<string> {
     radii[i] = Math.round(rel * 64);
   });
   for (let i = nSurface; i < count; i++) radii[i] = Math.round(STRAND_SIZE * 64);
+  // Small painted details (whisker-pad dots, thin strokes) are smaller than a particle; drawn at
+  // full size they turn into grey blotches. Shrink particles that clearly differ from most of
+  // their neighbours so a detail stays a small dot surrounded by its background color.
+  {
+    const lum = (c: [number, number, number]) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    const rad = spacing0 * 2,
+      rad2 = rad * rad;
+    const grid = new Map<string, number[]>();
+    for (let i = 0; i < nSurface; i++) {
+      const q = chosen[i]!.p;
+      const k = `${Math.floor(q.x / rad)},${Math.floor(q.y / rad)},${Math.floor(q.z / rad)}`;
+      (grid.get(k) ?? grid.set(k, []).get(k)!).push(i);
+    }
+    let shrunk = 0;
+    for (let i = 0; i < nSurface; i++) {
+      const rec = chosen[i]!;
+      const gx = Math.floor(rec.p.x / rad),
+        gy = Math.floor(rec.p.y / rad),
+        gz = Math.floor(rec.p.z / rad);
+      const myL = lum(rec.c);
+      let nb = 0,
+        similar = 0;
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++)
+            for (const j of grid.get(`${gx + dx},${gy + dy},${gz + dz}`) ?? []) {
+              if (j === i) continue;
+              const o = chosen[j]!;
+              if (o.p.distanceToSquared(rec.p) >= rad2 || o.n.dot(rec.n) < 0.2) continue;
+              nb++;
+              if (Math.abs(lum(o.c) - myL) < 45) similar++;
+            }
+      if (nb >= 6 && similar < nb * 0.35) {
+        radii[i] = Math.min(radii[i]!, Math.round(DETAIL_SIZE * 64));
+        shrunk++;
+      }
+    }
+    console.log(`cat ${id}: ${shrunk} detail particles shrunk`);
+  }
   if (params.get('debug')) {
     // Debug view: strands red, enlarged surface particles blue
     chosen = chosen.map((r, i) =>

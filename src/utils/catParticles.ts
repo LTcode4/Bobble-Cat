@@ -39,6 +39,9 @@ void main() {
   vec3 p = mix(position + aScatter, position, t);
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  // Size from the particle's final depth: while flying in, particles passing close to the
+  // camera would otherwise balloon into big blobs
+  float finalDepth = -(modelViewMatrix * vec4(position, 1.0)).z;
   vec3 n = normalize(normalMatrix * normal);
   // Back-facing particles sit behind the visible surface; drop them so they can't
   // peek through the gaps between front particles (only once assembled)
@@ -57,10 +60,13 @@ void main() {
   vColor = color;
 
   float twinkle = 1.0 + 0.06 * sin(uTime * 2.2 + aSeed * 60.0);
-  float ps = uPointScale * aSize * twinkle / -mv.z;
+  float ps = uPointScale * aSize * twinkle / finalDepth;
   // Keep strands at least one pixel so whiskers don't flicker out, but never bigger than tiny
   gl_PointSize = mix(ps, max(ps, 1.0), isStrand);
   gl_Position = projectionMatrix * mv;
+  // Enlarged particles only exist to fill gaps: push them slightly behind their neighbours so
+  // normal-size particles (the actual detail) always draw on top instead of being covered
+  gl_Position.z += max(aSize - 1.0, 0.0) * 0.002 * gl_Position.w;
 }
 `;
 
@@ -154,12 +160,13 @@ export function createCatParticles(buffer: ArrayBuffer): CatParticles {
     nor[i * 3 + 2] = n.z;
     for (let a = 0; a < 3; a++) col[i * 3 + a] = bytes[count * 5 + i * 3 + a]! / 255;
 
-    // Scatter: push outward along the normal plus a random swirl
-    const r = scale * (0.6 + rand() * 0.8);
+    // Scatter: push outward along the normal plus a random swirl, mostly sideways so the cloud
+    // stays in view and nothing flies right at the camera
+    const r = scale * (0.45 + rand() * 0.6);
     const theta = rand() * Math.PI * 2;
     scatter[i * 3] = n.x * r * 0.5 + Math.cos(theta) * r * 0.6;
     scatter[i * 3 + 1] = n.y * r * 0.5 + (rand() - 0.3) * r;
-    scatter[i * 3 + 2] = n.z * r * 0.5 + Math.sin(theta) * r * 0.6;
+    scatter[i * 3 + 2] = (n.z * r * 0.5 + Math.sin(theta) * r * 0.6) * 0.35;
     seed[i] = rand();
     if (version >= 2) size[i] = bytes[count * 8 + i]! / 64;
   }
