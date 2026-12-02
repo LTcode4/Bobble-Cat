@@ -38,6 +38,12 @@ const ALL_PUBLIC_MODELS = import.meta.glob<string>('/public/**/*.glb', {
 
 type ModuleLoader = () => Promise<string>;
 
+// 音效 / 影片預載最多等待時間，超過就放行（見 loadMedia）
+const MEDIA_TIMEOUT_MS = 8000;
+// 單張圖片最多等待時間與失敗重試次數（見 loadImage）
+const IMAGE_TIMEOUT_MS = 15000;
+const IMAGE_RETRIES = 1;
+
 export class Preloader {
   private options: Required<
     Omit<PreloaderOptions, 'onProgress' | 'onItemLoaded' | 'onItemError'>
@@ -203,16 +209,36 @@ export class Preloader {
     return new Promise((resolve, reject) => {
       item.status = 'loading';
 
-      const loadImageSrc = (src: string) => {
+      // 弱網路 / CDN 偶發錯誤：失敗重試一次；逾時就放行（瀏覽器會繼續在背景載完）
+      const loadImageSrc = (src: string, attempt = 0): void => {
         const img = new Image();
-        img.onload = () => {
+        let settled = false;
+        const done = (): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
           item.status = 'loaded';
           this.loadedCount++;
           this.options.onItemLoaded(item);
           this.emitProgress(item);
           resolve();
         };
+        const timer = setTimeout(() => {
+          console.warn(`[Preloader] 圖片預載逾時，略過: ${item.url}`);
+          done();
+        }, IMAGE_TIMEOUT_MS);
+        img.onload = done;
         img.onerror = () => {
+          if (settled) return;
+          if (attempt < IMAGE_RETRIES) {
+            settled = true;
+            clearTimeout(timer);
+            const sep = src.includes('?') ? '&' : '?';
+            setTimeout(() => loadImageSrc(`${src}${sep}retry=${attempt + 1}`, attempt + 1), 500);
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
           const error = new Error(`Failed to load image: ${item.url}`);
           item.status = 'error';
           item.error = error;
@@ -244,79 +270,48 @@ export class Preloader {
   }
 
   /** 載入單個音效 */
-  private loadSound(item: ResourceItem): Promise<void> {
-    return new Promise((resolve, reject) => {
+  /**
+   * 預載音效 / 影片。
+   * 媒體只是「預熱」：瀏覽器可能不觸發 canplaythrough（iOS 忽略 preload、Chrome 會暫停
+   * 部分媒體的緩衝），弱網路下請求也可能失敗。這些都不該擋住遊戲或跳出「重新整理」提示，
+   * 所以等最多 MEDIA_TIMEOUT_MS 後一律放行，播放時瀏覽器會再自行載入。
+   */
+  private loadMedia(item: ResourceItem, media: HTMLMediaElement): Promise<void> {
+    return new Promise((resolve) => {
       item.status = 'loading';
-      const src = item.url.replace('/public', '');
-      const audio = new Audio(src);
-
-      audio.addEventListener(
-        'canplaythrough',
-        () => {
-          item.status = 'loaded';
-          this.loadedCount++;
-          this.options.onItemLoaded(item);
-          this.emitProgress(item);
-          resolve();
-        },
-        { once: true },
-      );
-
-      audio.addEventListener(
-        'error',
-        () => {
-          const error = new Error(`Failed to load sound: ${item.url}`);
-          item.status = 'error';
-          item.error = error;
-          this.loadedCount++;
-          this.options.onItemError(item, error);
-          this.emitProgress(item);
-          reject(error);
-        },
-        { once: true },
-      );
-
-      audio.load();
+      let settled = false;
+      const finish = (reason: 'ready' | 'timeout' | 'error'): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (reason !== 'ready') {
+          console.warn(
+            `[Preloader] 媒體預載${reason === 'timeout' ? '逾時' : '失敗'}，略過: ${item.url}`,
+          );
+        }
+        item.status = 'loaded';
+        this.loadedCount++;
+        this.options.onItemLoaded(item);
+        this.emitProgress(item);
+        resolve();
+      };
+      const timer = setTimeout(() => finish('timeout'), MEDIA_TIMEOUT_MS);
+      media.addEventListener('canplaythrough', () => finish('ready'), { once: true });
+      media.addEventListener('error', () => finish('error'), { once: true });
+      media.preload = 'auto';
+      media.src = item.url.replace('/public', '');
+      media.load();
     });
+  }
+
+  /** 載入單個音效 */
+  private loadSound(item: ResourceItem): Promise<void> {
+    return this.loadMedia(item, new Audio());
   }
 
   /** 載入單個影片 */
   private loadVideo(item: ResourceItem): Promise<void> {
-    return new Promise((resolve, reject) => {
-      item.status = 'loading';
-      const src = item.url.replace('/public', '');
-      const video = document.createElement('video');
-      video.preload = 'auto';
-
-      video.addEventListener(
-        'canplaythrough',
-        () => {
-          item.status = 'loaded';
-          this.loadedCount++;
-          this.options.onItemLoaded(item);
-          this.emitProgress(item);
-          resolve();
-        },
-        { once: true },
-      );
-
-      video.addEventListener(
-        'error',
-        () => {
-          const error = new Error(`Failed to load video: ${item.url}`);
-          item.status = 'error';
-          item.error = error;
-          this.loadedCount++;
-          this.options.onItemError(item, error);
-          this.emitProgress(item);
-          reject(error);
-        },
-        { once: true },
-      );
-
-      video.src = src;
-      video.load();
-    });
+    return this.loadMedia(item, document.createElement('video'));
   }
 
   /** 載入單個 3D 模型（fetch 預熱瀏覽器快取） */

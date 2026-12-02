@@ -8,7 +8,7 @@
           :key="selectedCharacter.id"
           class="absolute inset-0 flex w-full flex-nowrap items-center gap-4 rounded-lg p-3">
           <Model3DViewer
-            :model-path="`/3Dmodel/${selectedCharacter.id}.glb`"
+            :character-id="selectedCharacter.id"
             class="w-[50%] rounded-lg drop-shadow-[0_0_5px_#fff]" />
           <div class="flex flex-1 flex-col flex-nowrap items-center gap-2">
             <div class="text-lg font-bold">{{ selectedCharacter.name }}</div>
@@ -62,7 +62,7 @@
           class="nav-button bg-secondary flex h-12 w-12 items-center justify-center rounded-full"
           :class="{ 'opacity-50': currentPage <= 0 }"
           @click="prevPage">
-          <q-icon name="chevron_left" size="35px" class="text-white" />
+          <q-icon :name="matChevronLeft" size="35px" class="text-white" />
         </button>
       </ZoomOut>
 
@@ -82,7 +82,7 @@
           class="nav-button bg-secondary flex h-12 w-12 items-center justify-center rounded-full"
           :class="{ 'opacity-50': currentPage >= totalPages - 1 }"
           @click="nextPage">
-          <q-icon name="chevron_right" size="35px" class="text-white" />
+          <q-icon :name="matChevronRight" size="35px" class="text-white" />
         </button>
       </ZoomOut>
     </article>
@@ -110,6 +110,7 @@
 </template>
 
 <script setup lang="ts">
+import { matChevronLeft, matChevronRight } from '@quasar/extras/material-icons';
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue';
 import type { Character } from 'src/types/Character';
 import { CHARACTERS, BUBBLE_COLOR_MAP } from 'src/data/characters';

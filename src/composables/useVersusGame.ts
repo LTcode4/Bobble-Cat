@@ -1,10 +1,10 @@
 import { ref, type Ref } from 'vue';
-import arrowImageSrc from 'src/assets/images/emitter/arrow.png';
-import emitter1Src from 'src/assets/images/emitter/1.png';
-import emitter2Src from 'src/assets/images/emitter/2.png';
-import emitter3Src from 'src/assets/images/emitter/3.png';
-import emitter4Src from 'src/assets/images/emitter/4.png';
-import emitter5Src from 'src/assets/images/emitter/5.png';
+import arrowImageSrc from 'src/assets/images/emitter/arrow.webp';
+import emitter1Src from 'src/assets/images/emitter/1.webp';
+import emitter2Src from 'src/assets/images/emitter/2.webp';
+import emitter3Src from 'src/assets/images/emitter/3.webp';
+import emitter4Src from 'src/assets/images/emitter/4.webp';
+import emitter5Src from 'src/assets/images/emitter/5.webp';
 import { useRouter } from 'vue-router';
 import type { Bubble, BoardState, GameConfig, AIConfig } from 'src/types/Game';
 import type { Character, CardState } from 'src/types/Character';

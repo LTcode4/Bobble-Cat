@@ -11,7 +11,8 @@
       appear
       :enter-active-class="enterActiveClass"
       :leave-active-class="leaveActiveClass"
-      mode="out-in">
+      mode="out-in"
+      @after-enter="onContentShown">
       <!-- 載入中狀態 -->
       <div v-if="showLoading" key="loading" class="flex h-full w-full items-center justify-center">
         <slot name="loading" :progress="progress" :percentage="displayPercentage">
@@ -127,6 +128,8 @@ const emit = defineEmits<{
   (e: 'progress', progress: { loaded: number; total: number; percentage: number }): void;
   (e: 'loaded', result: LoadResult): void;
   (e: 'error', errors: Array<{ url: string; error: Error }>): void;
+  /** The loading screen has faded out and the page content is on screen */
+  (e: 'revealed'): void;
 }>();
 
 const $q = useQuasar();
@@ -153,6 +156,10 @@ const { isLoaded, hasError, progress, errors, result, percentage, load, reset } 
 const showLoading = computed(
   () => props.debugLoading || props.debugAnimateLoading || !isLoaded.value,
 );
+
+function onContentShown(): void {
+  if (!showLoading.value) emit('revealed');
+}
 
 // 動畫測試模式
 const debugPercentage = ref(0);

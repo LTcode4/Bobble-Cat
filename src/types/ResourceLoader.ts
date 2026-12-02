@@ -31,7 +31,7 @@ export interface PreloaderOptions {
   soundPaths?: string[];
   /** 要載入的影片路徑，例如 ['/public/video'] */
   videoPaths?: string[];
-  /** 要載入的 3D 模型路徑，例如 ['/public/3Dmodel'] */
+  /** 要載入的 3D 模型路徑 (目前 3D 貓由程式產生，不需要) */
   modelPaths?: string[];
   /** 排除的資源路徑 (正規表示式字串)，符合者不預載，改由遊戲中按需載入 */
   excludePatterns?: string[];

@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
 @font-face {
   font-family: 'GenSenRounded2TW';
   src: url('./fonts/GenSenRounded2TW-R.woff2') format('woff2');
@@ -29,7 +28,7 @@
 }
 
 body {
-  font-family: 'GenSenRounded2TW', 'Noto Sans TC', sans-serif;
+  font-family: 'GenSenRounded2TW', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
   font-optical-sizing: auto;
   font-weight: normal;
   font-style: normal;

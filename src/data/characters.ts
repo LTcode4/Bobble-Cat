@@ -1,24 +1,24 @@
 import type { Character } from 'src/types/Character';
 
 // Import all character card images using Vite's glob import
-const cardImages = import.meta.glob<{ default: string }>('../assets/images/*/card.png', {
+const cardImages = import.meta.glob<{ default: string }>('../assets/images/*/card.webp', {
   eager: true,
 });
 
 // Helper function to get card image by character ID
 function getCardImage(id: number): string {
-  const path = `../assets/images/${id}/card.png`;
+  const path = `../assets/images/${id}/card.webp`;
   return cardImages[path]?.default || '';
 }
 
 // Import all character background images using Vite's glob import
-const bgImages = import.meta.glob<{ default: string }>('../assets/images/*/bg.jpg', {
+const bgImages = import.meta.glob<{ default: string }>('../assets/images/*/bg-still.webp', {
   eager: true,
 });
 
 // Helper function to get background image by character ID
 function getBackgroundImage(id: number): string {
-  const path = `../assets/images/${id}/bg.jpg`;
+  const path = `../assets/images/${id}/bg-still.webp`;
   return bgImages[path]?.default || ''; // Returns empty string if not found (fallback)
 }
 
@@ -38,7 +38,7 @@ function getBackgroundGifImage(id: number): string {
 }
 
 // Import all bg-bottom images using Vite's glob import
-const bgBottomImages = import.meta.glob<{ default: string }>('../assets/images/bg-bottom/*.png', {
+const bgBottomImages = import.meta.glob<{ default: string }>('../assets/images/bg-bottom/*.webp', {
   eager: true,
 });
 
@@ -65,7 +65,7 @@ function getBottomBackgroundImage(id: number): string {
     imageNumber = 1; // Default fallback
   }
 
-  const path = `../assets/images/bg-bottom/${imageNumber}.png`;
+  const path = `../assets/images/bg-bottom/${imageNumber}.webp`;
   return bgBottomImages[path]?.default || '';
 }
 

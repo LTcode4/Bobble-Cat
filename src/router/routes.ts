@@ -11,7 +11,7 @@ const routes: RouteRecordRaw[] = [
       publicImagePaths: ['/public/images'],
       soundPaths: ['/public/audio'],
       videoPaths: ['/public/video'],
-      // 3D 模型與角色動畫不在首頁預載（共 ~60MB），改為進入選角／對戰時按需載入
+      // 角色動畫不在首頁預載，改為進入對戰時按需載入
       excludePatterns: ['/images/\\d+/(bg|default|fire|win|die)\\.(gif|webp)$'],
       fonts: ['GenSenRounded2TW'],
       minWidth: 900,
