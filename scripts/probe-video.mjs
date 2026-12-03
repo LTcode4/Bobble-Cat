@@ -2,9 +2,11 @@ import { execSync } from 'child_process';
 import ffmpegStatic from 'ffmpeg-static';
 
 const ffprobePath = ffmpegStatic.replace('ffmpeg', 'ffprobe');
-const out = execSync(`"${ffprobePath}" -v quiet -print_format json -show_streams -show_format public/video/bg.mp4 2>&1`).toString();
+const out = execSync(
+  `"${ffprobePath}" -v quiet -print_format json -show_streams -show_format public/video/bg.mp4 2>&1`,
+).toString();
 const data = JSON.parse(out);
-const v = data.streams.find(s => s.codec_type === 'video');
+const v = data.streams.find((s) => s.codec_type === 'video');
 console.log('Codec:', v.codec_name);
 console.log('Resolution:', v.width + 'x' + v.height);
 console.log('FPS:', v.r_frame_rate);

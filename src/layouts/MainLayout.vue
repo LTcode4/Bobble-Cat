@@ -1,10 +1,11 @@
 <template>
   <q-layout>
-    <q-page-container :class="['app-container', layoutClass]">
+    <q-page-container :class="['app-container', layoutClass]" :style="mobileContainerStyle">
       <!-- Screen Too Small Message -->
       <ScreenTooSmall v-if="isScreenTooSmall" :min-width="minWidth" :min-height="minHeight" />
 
-      <!-- 手機／平板轉成橫式：提示改用直式（蓋在畫面上，轉回直式即消失） -->
+      <!-- 手機／平板轉成橫式：提示改用直式（蓋在畫面上，轉回直式即消失）。
+           遊戲畫面保持掛載、只是被蓋住，轉回直式不會重新開始；對戰中會暫停 -->
       <ScreenTooSmall
         v-if="isMobileLandscape"
         class="fixed inset-0 z-[400]"
@@ -12,7 +13,7 @@
         message="手機與平板請使用直式畫面遊玩，轉回直式即可繼續"
         :show-min-size="false" />
 
-      <div v-else class="game-wrapper">
+      <div class="game-wrapper" :class="{ invisible: isMobileLandscape }">
         <router-view v-slot="{ Component }">
           <ResourceLoader
             :enable-preload="enablePreload"
@@ -97,7 +98,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import ResourceLoader from 'src/components/ResourceLoader.vue';
 import ScreenTooSmall from 'src/components/versus/ScreenTooSmall.vue';
-import { isMobileDevice, isMobileLandscape } from 'src/composables/useDeviceLayout';
+import { isMobileDevice, isMobileLandscape, mobileViewport } from 'src/composables/useDeviceLayout';
 import BgMusicConsent from 'src/components/BgMusicConsent.vue';
 import VersionHistoryModal from 'src/components/VersionHistoryModal.vue';
 import { CURRENT_VERSION } from 'src/data/versionHistory';
@@ -169,6 +170,18 @@ const props = withDefaults(
 );
 
 // 手機／平板：全螢幕直式版面（不套用電腦版 16:9 框）
+// 手機：容器用實際量到的像素（不依賴 dvh），「電腦版網站」模式下以螢幕寬度排版再整塊放大
+const mobileContainerStyle = computed<Record<string, string> | undefined>(() => {
+  if (!isMobileDevice) return undefined;
+  const { width, height, scale } = mobileViewport.value;
+  if (!width || !height) return undefined;
+  return {
+    width: `${width}px`,
+    height: `${height}px`,
+    ...(scale !== 1 ? { transform: `scale(${scale})`, transformOrigin: '0 0' } : {}),
+  };
+});
+
 const layoutClass = computed(() =>
   isMobileDevice ? 'layout-mobile-portrait' : `layout-${props.layout}`,
 );
@@ -278,6 +291,10 @@ const isScreenTooSmall = computed(() => {
   return windowWidth.value < props.minWidth || windowHeight.value < props.minHeight;
 });
 
+function preventGesture(e: Event): void {
+  e.preventDefault();
+}
+
 function handleResize(): void {
   windowWidth.value = window.innerWidth;
   windowHeight.value = window.innerHeight;
@@ -285,6 +302,10 @@ function handleResize(): void {
 
 onMounted(() => {
   document.documentElement.classList.toggle('is-mobile', isMobileDevice);
+  if (isMobileDevice) {
+    // iOS Safari 不理會 user-scalable=no，手動擋雙指縮放
+    document.addEventListener('gesturestart', preventGesture, { passive: false });
+  }
   handleResize();
   window.addEventListener('resize', handleResize);
   if (props.enablePreload) {
@@ -296,6 +317,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', handleResize);
+  document.removeEventListener('gesturestart', preventGesture);
   if (backgroundPrefetchTimer !== null) clearTimeout(backgroundPrefetchTimer);
   cleanupBgMusic();
   if (delayedHintTimer !== null) {
@@ -425,6 +447,10 @@ body {
 }
 
 .app-container.layout-mobile-portrait {
+  /* 實際寬高由 JS 設定（mobileContainerStyle）；這裡只是 JS 執行前的備援 */
+  position: fixed;
+  top: 0;
+  left: 0;
   width: 100vw;
   width: 100dvw;
   height: 100vh;

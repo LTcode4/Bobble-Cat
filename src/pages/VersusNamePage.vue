@@ -1,6 +1,11 @@
 <template>
   <div
-    class="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-cover bg-center bg-no-repeat"
+    class="relative flex h-full w-full flex-col items-center bg-cover bg-center bg-no-repeat"
+    :class="
+      isMobileDevice
+        ? 'cat-scroll py-3 [justify-content:safe_center]'
+        : 'justify-center overflow-hidden'
+    "
     :style="{ backgroundImage: `url(${bgImg})` }">
     <div
       class="flex max-w-[800px] flex-col items-center rounded-lg border-[3px] border-white bg-[#ffffff80] backdrop-blur-[20px]"
@@ -68,7 +73,8 @@
           maxlength="10"
           placeholder="請輸入名稱（最多10字）"
           class="w-full rounded-lg border-2 border-gray-300 px-4 py-3 text-center text-lg focus:border-blue-500 focus:outline-none"
-          @keyup.enter="handleSubmit" />
+          @keyup.enter="handleSubmit"
+          @focus="onInputFocus" />
         <p v-if="errorMessage" class="mt-2 text-center text-sm text-red-500">
           {{ errorMessage }}
         </p>
@@ -125,6 +131,12 @@ function prevSlide(): void {
 
 function nextSlide(): void {
   currentIndex.value = (currentIndex.value + 1) % images.length;
+}
+
+// 手機：鍵盤彈出後把輸入框捲到可見位置（舊版 Android 會把整頁壓扁）
+function onInputFocus(): void {
+  if (!isMobileDevice) return;
+  setTimeout(() => inputRef.value?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 350);
 }
 
 // 手機：左右滑動切換說明圖

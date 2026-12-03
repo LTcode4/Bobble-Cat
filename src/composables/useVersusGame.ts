@@ -54,6 +54,7 @@ export interface UseVersusGameOptions {
   onGameEnd?: () => void; // 當遊戲結束時呼叫
   onPlayerWin?: () => void; // 當玩家勝利時呼叫
   onPlayerLose?: () => void; // 當玩家失敗時呼叫
+  isPaused?: () => boolean; // 回傳 true 時暫停遊戲（例如手機轉成橫式）
 }
 
 export interface UseVersusGameReturn {
@@ -1007,6 +1008,17 @@ export function useVersusGame(options?: UseVersusGameOptions): UseVersusGameRetu
 
   // Main game loop
   function gameLoop(currentTime: number): void {
+    // 暫停中：不推進遊戲，並把 AI 的發射／瞄準時間往後延，恢復後接續原本的節奏
+    if (options?.isPaused?.()) {
+      const paused = lastFrameTime ? currentTime - lastFrameTime : 0;
+      lastFrameTime = currentTime;
+      aiNextFireTime += paused;
+      aiAimingStartTime += paused;
+      fpsWindowStart = 0; // 暫停期間不計入效能偵測
+      fpsFrames = 0;
+      animationId = requestAnimationFrame(gameLoop);
+      return;
+    }
     if (!lastFrameTime) lastFrameTime = currentTime;
     // Cap delta so a lag spike / tab switch can't teleport bubbles
     const deltaTime = Math.min(currentTime - lastFrameTime, 50);

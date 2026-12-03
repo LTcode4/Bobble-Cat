@@ -2,7 +2,12 @@
   <div
     class="absolute flex items-end"
     :class="side === 'player' ? 'left-0 flex-row' : 'right-0'"
-    :style="{ bottom: cardBottomPosition, zIndex: 20, pointerEvents: 'none' }">
+    :style="{
+      bottom: cardBottomPosition,
+      zIndex: 20,
+      pointerEvents: 'none',
+      '--card-scale': String(scale ?? 1),
+    }">
     <!-- Purple cards -->
     <div
       v-for="i in cards.purple"
@@ -32,6 +37,8 @@ import { DEFAULT_CONFIG, RED_LINE_OFFSET } from 'src/composables/useBubbleGame';
 defineProps<{
   cards: CardState;
   side: 'player' | 'ai';
+  /** 卡牌縮放倍率（手機版依泡泡牆寬度縮小）；預設 1 */
+  scale?: number;
 }>();
 
 // 計算卡牌位置百分比（對齊紅線）
@@ -43,27 +50,27 @@ const cardBottomPosition = computed(() => {
 
 <style scoped>
 .card {
-  border-radius: 5px 5px 0 0;
+  border-radius: calc(5px * var(--card-scale, 1)) calc(5px * var(--card-scale, 1)) 0 0;
   transform-origin: bottom center;
   opacity: 0;
   animation: card-pop-up 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
 }
 
 .card.purple {
-  width: 36px;
-  height: 24px;
+  width: calc(36px * var(--card-scale, 1));
+  height: calc(24px * var(--card-scale, 1));
   background: linear-gradient(180deg, #ba68c8 0%, #9c27b0 100%);
 }
 
 .card.red {
-  width: 30px;
-  height: 20px;
+  width: calc(30px * var(--card-scale, 1));
+  height: calc(20px * var(--card-scale, 1));
   background: linear-gradient(180deg, #ef5350 0%, #f44336 100%);
 }
 
 .card.yellow {
-  width: 24px;
-  height: 16px;
+  width: calc(24px * var(--card-scale, 1));
+  height: calc(16px * var(--card-scale, 1));
   background: linear-gradient(180deg, #fff176 0%, #ffeb3b 100%);
 }
 

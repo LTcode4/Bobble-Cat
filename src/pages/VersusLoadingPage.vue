@@ -1,6 +1,6 @@
 <template>
   <div
-    class="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-cover bg-center bg-no-repeat"
+    class="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-cover bg-center bg-no-repeat [container-type:inline-size]"
     :style="{ backgroundImage: `url(${backgroundImage})` }">
     <!-- Game Over Animation -->
     <div v-if="showGameOver" class="flex items-center justify-center">
@@ -202,7 +202,7 @@ onUnmounted(() => {
 .game-over-text {
   display: flex;
   gap: 0.5rem;
-  font-size: min(6rem, 13vw);
+  font-size: min(6rem, 13cqw);
   font-weight: 900;
   color: #fff;
   text-shadow:

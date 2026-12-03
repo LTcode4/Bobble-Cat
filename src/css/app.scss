@@ -142,7 +142,8 @@ html.is-mobile body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: manipulation;
+  /* 只允許捲動（可捲區塊用），禁止雙指與雙擊縮放；Android「電腦版網站」模式會忽略 user-scalable=no */
+  touch-action: pan-x pan-y;
   -webkit-tap-highlight-color: transparent;
 }
 

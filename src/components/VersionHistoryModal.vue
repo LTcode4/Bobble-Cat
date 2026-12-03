@@ -25,7 +25,6 @@
                 >目前版本</span
               >
             </p>
-            <p class="text-[12px] text-white/70">{{ entry.date }}</p>
             <ul class="mt-1 list-disc pl-4 text-left text-[12px] text-white">
               <li v-for="note in entry.notes" :key="note">{{ note }}</li>
             </ul>

@@ -7,16 +7,23 @@
     <div
       v-if="showVsAnimation"
       class="absolute inset-0 z-50 flex items-center justify-center bg-[#ffffff80] [container-type:inline-size]">
-      <div class="flex flex-nowrap items-center justify-center gap-[2cqw]">
+      <!-- 手機：頭像與 VS 放大約 2.3～2.6 倍（總寬約 75cqw，含撞擊動畫也不會超出畫面） -->
+      <div
+        class="flex flex-nowrap items-center justify-center"
+        :class="isMobileDevice ? 'gap-[3cqw]' : 'gap-[2cqw]'">
         <div
-          class="player-avatar flex h-[12cqw] w-[12cqw] items-center justify-center overflow-hidden rounded-full border-[0.4cqw] border-white shadow-[0_8px_32px_rgba(0,0,0,0.3)]">
+          class="player-avatar flex items-center justify-center overflow-hidden rounded-full border-white shadow-[0_8px_32px_rgba(0,0,0,0.3)]"
+          :class="vsAvatarClass">
           <img :src="playerImage" alt="Player" class="h-full w-full object-cover" />
         </div>
-        <div class="vs-text text-accent text-[5cqw] font-black" :class="{ show: showVsText }">
+        <div
+          class="vs-text text-accent font-black"
+          :class="[isMobileDevice ? 'text-[13cqw]' : 'text-[5cqw]', { show: showVsText }]">
           VS
         </div>
         <div
-          class="opponent-avatar flex h-[12cqw] w-[12cqw] items-center justify-center overflow-hidden rounded-full border-[0.4cqw] border-white shadow-[0_8px_32px_rgba(0,0,0,0.3)]">
+          class="opponent-avatar flex items-center justify-center overflow-hidden rounded-full border-white shadow-[0_8px_32px_rgba(0,0,0,0.3)]"
+          :class="vsAvatarClass">
           <img :src="opponentImage" alt="Opponent" />
         </div>
       </div>
@@ -101,7 +108,7 @@
               class="relative block [image-rendering:pixelated]"
               :style="{ zIndex: 10, width: canvasDisplayWidth, height: canvasDisplayHeight }" />
             <!-- 玩家自己的卡牌顯示在玩家畫面 -->
-            <CardDisplay :cards="playerCards" side="player" />
+            <CardDisplay :cards="playerCards" side="player" :scale="playerCardScale" />
           </div>
         </div>
 
@@ -115,6 +122,7 @@
         <button
           v-if="isMobileDevice"
           class="mobile-turn-btn [grid-area:left]"
+          :style="turnBtnStyle"
           aria-label="向左旋轉"
           @pointerdown.prevent="pressPlayerKey('ArrowLeft')"
           @pointerup.prevent="releasePlayerKey('ArrowLeft')"
@@ -141,8 +149,8 @@
               class="pointer-events-none absolute left-0 top-0"
               :style="{
                 zIndex: -2,
-                width: canvasDisplayWidth,
-                height: canvasDisplayHeight,
+                width: aiCanvasDisplayWidth,
+                height: aiCanvasDisplayHeight,
               }" />
             <!-- Background GIF for animation (only visible when playing) -->
             <img
@@ -151,7 +159,7 @@
               :src="aiBgUrl"
               alt="AI Background"
               class="pointer-events-none absolute left-0 top-0 overflow-hidden object-cover object-top"
-              :style="{ zIndex: -1, width: canvasDisplayWidth, height: bgGifDisplayHeight }" />
+              :style="{ zIndex: -1, width: aiCanvasDisplayWidth, height: aiBgGifDisplayHeight }" />
             <!-- Bottom background image (below red line) -->
             <img
               v-if="aiBgBottom"
@@ -159,8 +167,8 @@
               alt="AI Bottom Background"
               class="pointer-events-none absolute bottom-0 left-0 z-[2] block rounded-b-lg object-cover object-center"
               :style="{
-                width: canvasDisplayWidth,
-                height: bottomAreaHeight,
+                width: aiCanvasDisplayWidth,
+                height: aiBottomAreaHeight,
               }" />
             <!-- AI 角色 GIF（紅線右下） -->
             <img
@@ -173,16 +181,16 @@
                 right: '-30%',
                 zIndex: 15,
                 imageRendering: 'auto',
-                width: characterGifSize,
-                height: characterGifSize,
+                width: aiCharacterGifSize,
+                height: aiCharacterGifSize,
                 transform: aiGifFlipped ? 'scaleX(-1)' : undefined,
               }" />
             <canvas
               ref="aiCanvasRef"
               class="relative block [image-rendering:pixelated]"
-              :style="{ zIndex: 10, width: canvasDisplayWidth, height: canvasDisplayHeight }" />
+              :style="{ zIndex: 10, width: aiCanvasDisplayWidth, height: aiCanvasDisplayHeight }" />
             <!-- AI 自己的卡牌顯示在 AI 畫面 -->
-            <CardDisplay :cards="aiCards" side="ai" />
+            <CardDisplay :cards="aiCards" side="ai" :scale="aiCardScale" />
           </div>
         </div>
 
@@ -190,6 +198,7 @@
         <button
           v-if="isMobileDevice"
           class="mobile-turn-btn [grid-area:right]"
+          :style="turnBtnStyle"
           aria-label="向右旋轉"
           @pointerdown.prevent="pressPlayerKey('ArrowRight')"
           @pointerup.prevent="releasePlayerKey('ArrowRight')"
@@ -244,7 +253,7 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { matRotateLeft, matRotateRight } from '@quasar/extras/material-icons';
 import CardDisplay from 'src/components/versus/CardDisplay.vue';
-import { isMobileDevice } from 'src/composables/useDeviceLayout';
+import { isMobileDevice, isMobileLandscape, mobileViewport } from 'src/composables/useDeviceLayout';
 import { useVersusGame } from 'src/composables/useVersusGame';
 import { useGameStore } from 'src/stores/game-store';
 import { CHARACTERS, getDefaultGif, getFireGif, getWinGif, getDieGif } from 'src/data/characters';
@@ -865,6 +874,7 @@ const {
   onGameEnd: playEndSound, // 遊戲結束音效回調
   onPlayerWin: playWinSound, // 玩家勝利音效回調
   onPlayerLose: playDieSound, // 玩家失敗音效回調
+  isPaused: () => isMobileLandscape.value, // 手機轉成橫式時暫停
 });
 
 console.log('✅ useVersusGame called with replayBackgroundGif callback');
@@ -907,39 +917,86 @@ const totalGameHeight = ref('560px');
 const bottomAreaHeight = ref('122.25px'); // 紅線以下高度 (23.51% of 520px)
 const bgGifDisplayHeight = ref('397.75px'); // 紅線以上高度 (76.486% of 520px)
 
-// 手機／平板直式：上半部玩家、下半部敵方（左右夾旋轉鍵），底部發射鍵
+// 敵方泡泡牆顯示尺寸（電腦版與玩家相同；手機版較小）
+const aiCanvasDisplayWidth = ref('360px');
+const aiCanvasDisplayHeight = ref('520px');
+const aiBottomAreaHeight = ref('122.25px');
+const aiBgGifDisplayHeight = ref('397.75px');
+const aiCharacterGifSize = ref('80px');
+// PK（VS）動畫頭像大小：手機放大
+const vsAvatarClass = isMobileDevice
+  ? 'h-[28cqw] w-[28cqw] border-[1cqw]'
+  : 'h-[12cqw] w-[12cqw] border-[0.4cqw]';
+
+// 卡牌大小：電腦版維持原尺寸；手機版依泡泡牆寬度等比縮小
+// （以電腦版常見的泡泡牆寬 440px 為基準，太小時保留最低 0.3 倍以便辨識）
+const CARD_BASE_BOARD_WIDTH = 440;
+const cardScaleFor = (width: string): number =>
+  isMobileDevice ? Math.max(0.3, Math.min(1, parseFloat(width) / CARD_BASE_BOARD_WIDTH)) : 1;
+const playerCardScale = computed(() => cardScaleFor(canvasDisplayWidth.value));
+const aiCardScale = computed(() => cardScaleFor(aiCanvasDisplayWidth.value));
+
+// 手機：敵方泡泡牆兩側旋轉鍵的大小
+const turnBtnStyle = ref<Record<string, string>>({});
+
+function syncAiSizeToPlayer(): void {
+  aiCanvasDisplayWidth.value = canvasDisplayWidth.value;
+  aiCanvasDisplayHeight.value = canvasDisplayHeight.value;
+  aiBottomAreaHeight.value = bottomAreaHeight.value;
+  aiBgGifDisplayHeight.value = bgGifDisplayHeight.value;
+  aiCharacterGifSize.value = characterGifSize.value;
+}
+
+// 手機／平板直式：上方大的玩家泡泡牆、下方小的敵方泡泡牆（左右夾旋轉鍵），底部發射鍵
 const MOBILE_FIRE_H = 72; // 底部發射鍵高度（不含 safe-area）
 const MOBILE_TAG_H = 26; // 每塊泡泡牆上方標籤高度
 const MOBILE_GAP = 10;
-const MOBILE_MIN_SIDE = 64; // 敵方泡泡牆左右按鍵的最小寬度
+const MOBILE_PLAYER_RATIO = 3; // 玩家泡泡牆至少是敵方的 3 倍（寬高各 3 倍）
 
 function updateCanvasSizeMobile(vw: number, vh: number): void {
   const aspectRatio = 740 / 360;
   const availH = vh - MOBILE_FIRE_H - 2 * MOBILE_TAG_H - 4 * MOBILE_GAP;
-  let h = availH / 2;
-  let w = h / aspectRatio;
-  const maxW = vw - 2 * MOBILE_MIN_SIDE - 2 * MOBILE_GAP;
-  if (w > maxW) {
-    w = maxW;
-    h = w * aspectRatio;
+  // 依 3:1 分配高度，玩家寬度不可超出螢幕
+  let hp = (availH * MOBILE_PLAYER_RATIO) / (MOBILE_PLAYER_RATIO + 1);
+  let wp = hp / aspectRatio;
+  const maxW = vw - 2 * MOBILE_GAP;
+  if (wp > maxW) {
+    wp = maxW;
+    hp = wp * aspectRatio;
   }
-  canvasDisplayWidth.value = `${w}px`;
-  canvasDisplayHeight.value = `${h}px`;
-  totalGameHeight.value = `${h}px`;
-  bottomAreaHeight.value = `${h * 0.2351}px`;
-  bgGifDisplayHeight.value = `${h * 0.76486}px`;
-  const gifSize = h * 0.3;
+  // 敵方：剩餘高度，但不超過玩家的 1/3
+  const he = Math.min(availH - hp, hp / MOBILE_PLAYER_RATIO);
+  const we = he / aspectRatio;
+
+  canvasDisplayWidth.value = `${wp}px`;
+  canvasDisplayHeight.value = `${hp}px`;
+  totalGameHeight.value = `${hp}px`;
+  bottomAreaHeight.value = `${hp * 0.2351}px`;
+  bgGifDisplayHeight.value = `${hp * 0.76486}px`;
+  const gifSize = hp * 0.3;
   characterGifSize.value = `${gifSize}px`;
   characterGifSizeNum.value = gifSize;
+
+  aiCanvasDisplayWidth.value = `${we}px`;
+  aiCanvasDisplayHeight.value = `${he}px`;
+  aiBottomAreaHeight.value = `${he * 0.2351}px`;
+  aiBgGifDisplayHeight.value = `${he * 0.76486}px`;
+  aiCharacterGifSize.value = `${he * 0.35}px`;
+
+  // 旋轉鍵：與敵方泡泡牆同高（最多 150px），寬高比 3:4，且不超出兩側空間
+  const sideW = (vw - we) / 2 - 2 * MOBILE_GAP;
+  const btnH = Math.min(he, 150, (sideW * 4) / 3);
+  turnBtnStyle.value = { height: `${btnH}px`, width: `${btnH * 0.75}px` };
 }
 
 function updateCanvasSize(): void {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
   if (isMobileDevice) {
-    updateCanvasSizeMobile(vw, vh);
+    // 用版面設計尺寸（已排除「電腦版網站」放大、雙指縮放、網址列等影響）
+    updateCanvasSizeMobile(mobileViewport.value.width, mobileViewport.value.height);
     return;
   }
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
 
   // Canvas 原始尺寸（僅用於計算寬高比）
   const aspectRatio = 740 / 360; // 2.056
@@ -978,6 +1035,7 @@ function updateCanvasSize(): void {
     canvasDisplayHeight: canvasDisplayHeight.value,
     characterGifSize: characterGifSize.value,
   });
+  syncAiSizeToPlayer();
 }
 
 let backgroundWarmTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1100,6 +1158,11 @@ function handleResize(): void {
   calculateScale();
   updateCanvasSize();
 }
+
+// 手機：設計尺寸改變（網址列、轉向、電腦版模式切換）時重算泡泡牆大小
+watch(mobileViewport, () => {
+  if (isMobileDevice) updateCanvasSize();
+});
 
 onMounted(() => {
   calculateScale();
@@ -1268,6 +1331,8 @@ onUnmounted(() => {
 }
 
 .mobile-board-grid {
+  /* 按鍵大小以容器寬度計算（vw 在「電腦版網站」模式下會以 980px 計，太大） */
+  container-type: inline-size;
   display: grid;
   width: 100%;
   grid-template-columns: 1fr auto 1fr;
@@ -1306,6 +1371,10 @@ onUnmounted(() => {
 }
 
 .board-tag--enemy {
+  /* 敵方泡泡牆很窄：標籤置中、不限寬度，名字才不會被截斷 */
+  left: 50%;
+  max-width: none;
+  transform: translateX(-50%);
   background: linear-gradient(180deg, #f28b8b, #d9534f);
 }
 
@@ -1322,8 +1391,6 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  width: min(100%, 110px);
-  aspect-ratio: 3 / 4;
   border: 3px solid rgba(255, 255, 255, 0.85);
   border-radius: 18px;
   background: rgba(131, 143, 224, 0.55);
@@ -1348,11 +1415,11 @@ onUnmounted(() => {
 }
 
 .mobile-turn-btn__icon {
-  font-size: clamp(30px, 9vw, 48px);
+  font-size: clamp(24px, 8cqw, 44px);
 }
 
 .mobile-turn-btn__label {
-  font-size: clamp(12px, 3.4vw, 18px);
+  font-size: clamp(12px, 3.4cqw, 18px);
   font-weight: 900;
   letter-spacing: 2px;
 }

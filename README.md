@@ -270,14 +270,6 @@ refactor(store): extract leaderboard fetch into action
 
 ---
 
-## 偵錯
-
-- Dev / Staging:URL 加 `?debug=true` 啟用 VConsole 行動端 debugger
-- Sentry 在 staging / production 自動捕捉錯誤
-- 設定使用者上下文:`setSentryUserInfo({ id, name, provider })`
-
----
-
 ## License
 
 Private — 內部專案,未經授權不得散佈。
