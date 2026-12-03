@@ -202,7 +202,7 @@ onUnmounted(() => {
 .game-over-text {
   display: flex;
   gap: 0.5rem;
-  font-size: 6rem;
+  font-size: min(6rem, 13vw);
   font-weight: 900;
   color: #fff;
   text-shadow:

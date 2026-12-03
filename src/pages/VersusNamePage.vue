@@ -3,22 +3,33 @@
     class="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-cover bg-center bg-no-repeat"
     :style="{ backgroundImage: `url(${bgImg})` }">
     <div
-      class="flex w-[80%] max-w-[800px] flex-col items-center rounded-lg border-[3px] border-white bg-[#ffffff80] p-8 backdrop-blur-[20px]">
-      <p class="mb-3 text-justify text-sm">
+      class="flex max-w-[800px] flex-col items-center rounded-lg border-[3px] border-white bg-[#ffffff80] backdrop-blur-[20px]"
+      :class="isMobileDevice ? 'w-[92%] px-4 py-5' : 'w-[80%] p-8'">
+      <p class="mb-3 text-justify" :class="isMobileDevice ? 'text-[11px] leading-snug' : 'text-sm'">
         本遊戲為非商業性質創作，向經典作品《Puzzle Bobble》、Warriors
         貓戰士》小說致敬，參考玩法設計深受其啟發。所有版權均歸原著作權人所有，本作品與各版權持有者無任何官方關聯或授權。
         本遊戲完全免費，純粹出於對原作的熱愛而創作，不作任何商業用途。
       </p>
-      <h2 class="text-primary mb-3 text-2xl font-bold">遊戲說明</h2>
+      <h2 class="text-primary font-bold" :class="isMobileDevice ? 'mb-2 text-xl' : 'mb-3 text-2xl'">
+        遊戲說明
+      </h2>
 
       <!-- Carousel -->
-      <div class="relative mb-6 w-full">
-        <div class="mx-auto flex w-[50%] flex-nowrap items-center justify-center space-x-[3%]">
+      <div class="relative w-full" :class="isMobileDevice ? 'mb-4' : 'mb-6'">
+        <div
+          class="mx-auto flex flex-nowrap items-center justify-center space-x-[3%]"
+          :class="isMobileDevice ? 'w-full' : 'w-[50%]'"
+          @touchstart.passive="onSwipeStart"
+          @touchend.passive="onSwipeEnd">
           <ZoomOut>
             <button
-              class="nav-button flex h-12 w-12 items-center justify-center rounded-full bg-[#ffffff80]"
+              class="nav-button flex items-center justify-center rounded-full bg-[#ffffff80]"
+              :class="isMobileDevice ? 'h-9 w-9' : 'h-12 w-12'"
               @click="prevSlide">
-              <q-icon :name="matChevronLeft" size="35px" class="text-primary" />
+              <q-icon
+                :name="matChevronLeft"
+                :size="isMobileDevice ? '28px' : '35px'"
+                class="text-primary" />
             </button>
           </ZoomOut>
           <div class="flex-1">
@@ -26,9 +37,13 @@
           </div>
           <ZoomOut>
             <button
-              class="nav-button flex h-12 w-12 items-center justify-center rounded-full bg-[#ffffff80]"
+              class="nav-button flex items-center justify-center rounded-full bg-[#ffffff80]"
+              :class="isMobileDevice ? 'h-9 w-9' : 'h-12 w-12'"
               @click="nextSlide">
-              <q-icon :name="matChevronRight" size="35px" class="text-primary" />
+              <q-icon
+                :name="matChevronRight"
+                :size="isMobileDevice ? '28px' : '35px'"
+                class="text-primary" />
             </button>
           </ZoomOut>
         </div>
@@ -41,9 +56,11 @@
         </div>
       </div>
 
-      <h2 class="text-primary mb-3 text-2xl font-bold">輸入玩家名稱</h2>
+      <h2 class="text-primary font-bold" :class="isMobileDevice ? 'mb-2 text-xl' : 'mb-3 text-2xl'">
+        輸入玩家名稱
+      </h2>
 
-      <div class="mb-4 w-[50%]">
+      <div class="mb-4" :class="isMobileDevice ? 'w-[85%]' : 'w-[50%]'">
         <input
           ref="inputRef"
           v-model="playerName"
@@ -58,7 +75,8 @@
       </div>
 
       <button
-        class="bg-secondary mt-4 rounded-lg px-8 py-3 text-lg font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+        class="bg-secondary rounded-lg px-8 py-3 text-lg font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+        :class="isMobileDevice ? 'mt-1' : 'mt-4'"
         :disabled="!isValid"
         @click="handleSubmit">
         確定
@@ -77,6 +95,7 @@ import { chineseProfanityWords } from 'src/data/profanityWords';
 import { useGameStore } from 'src/stores/game-store';
 import { preloadOkSound, playOkSound } from 'src/utils/soundEffects';
 import ZoomOut from 'src/components/ZoomOut.vue';
+import { isMobileDevice } from 'src/composables/useDeviceLayout';
 
 const STORAGE_KEY = 'versusPlayerName';
 
@@ -89,7 +108,14 @@ const inputRef = ref<HTMLInputElement | null>(null);
 
 // Carousel state
 const currentIndex = ref(0);
-const images = [1, 2, 3, 4, 5].map((i) => `/images/description/${i}.webp`);
+// 手機／平板：前兩張（鍵盤操作）換成觸控操作版
+const images = isMobileDevice
+  ? [
+      '/images/description/touch-1.webp',
+      '/images/description/touch-2.webp',
+      ...[3, 4, 5].map((i) => `/images/description/${i}.webp`),
+    ]
+  : [1, 2, 3, 4, 5].map((i) => `/images/description/${i}.webp`);
 
 const currentImage = computed(() => images[currentIndex.value]);
 
@@ -99,6 +125,18 @@ function prevSlide(): void {
 
 function nextSlide(): void {
   currentIndex.value = (currentIndex.value + 1) % images.length;
+}
+
+// 手機：左右滑動切換說明圖
+let swipeStartX = 0;
+function onSwipeStart(e: TouchEvent): void {
+  swipeStartX = e.touches[0]?.clientX ?? 0;
+}
+function onSwipeEnd(e: TouchEvent): void {
+  const dx = (e.changedTouches[0]?.clientX ?? swipeStartX) - swipeStartX;
+  if (Math.abs(dx) < 40) return;
+  if (dx < 0) nextSlide();
+  else prevSlide();
 }
 
 // Keyboard event handling

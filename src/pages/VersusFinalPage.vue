@@ -3,12 +3,22 @@
     class="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-cover bg-center bg-no-repeat"
     :style="{ backgroundImage: `url(${backgroundImage})` }">
     <div
-      class="relative flex w-[90%] max-w-[900px] flex-col rounded-lg border-[3px] border-white bg-[#ffffff80] p-3 backdrop-blur-[20px]">
-      <!-- 3D Model - 左下角 -->
+      class="relative flex flex-col rounded-lg border-[3px] border-white bg-[#ffffff80] backdrop-blur-[20px]"
+      :class="
+        isMobileDevice
+          ? 'cat-scroll my-4 max-h-[calc(100%-2rem)] w-[92%] px-4 pb-5 pt-3'
+          : 'w-[90%] max-w-[900px] p-3'
+      ">
+      <!-- 3D Model：電腦在左下角，手機放在成績上方 -->
       <div
         v-if="gameStore.playerCharacter"
-        class="pointer-events-none absolute z-[5] h-[250px] w-[250px]"
-        :style="{ left: '-15%', bottom: '-5%' }">
+        class="pointer-events-none z-[5]"
+        :class="
+          isMobileDevice
+            ? 'relative mx-auto -mb-2 h-[150px] w-[150px]'
+            : 'absolute h-[250px] w-[250px]'
+        "
+        :style="isMobileDevice ? undefined : { left: '-15%', bottom: '-5%' }">
         <Model3DViewer
           :character-id="gameStore.playerCharacter.id"
           class="h-full w-full drop-shadow-[0_0_10px_rgba(255,255,255,0.5)]" />
@@ -17,7 +27,7 @@
       <!-- Header with date -->
       <div class="text-primary mb-4 text-end text-sm">2026/02/27 開始計算</div>
 
-      <div class="flex gap-6">
+      <div class="flex" :class="isMobileDevice ? 'flex-col' : 'gap-6'">
         <!-- Left: Player Stats -->
         <div class="flex-1">
           <h3 class="text-primary mb-4 text-xl font-bold">您的成績</h3>
@@ -71,8 +81,15 @@
             </span>
           </div>
 
-          <!-- Restart Button -->
-          <div class="mt-6 flex justify-center">
+          <!-- Restart Button（手機另有「查看排行榜」，排行榜以跳窗顯示） -->
+          <div class="mt-6 flex justify-center gap-3">
+            <ZoomOut v-if="isMobileDevice">
+              <button
+                class="text-primary rounded-lg border-2 border-white bg-white/70 px-5 py-3 text-lg font-bold"
+                @click="showLeaderboard = true">
+                查看排行榜
+              </button>
+            </ZoomOut>
             <ZoomOut>
               <button
                 class="bg-secondary rounded-lg px-8 py-3 text-lg font-bold text-white"
@@ -84,82 +101,57 @@
         </div>
 
         <!-- Divider -->
-        <div class="bg-primary w-px opacity-30" />
+        <div v-if="!isMobileDevice" class="bg-primary w-px opacity-30" />
 
-        <!-- Right: Leaderboard -->
-        <div class="flex-1">
+        <!-- Right: Leaderboard（電腦版） -->
+        <div v-if="!isMobileDevice" class="flex-1">
           <h3 class="text-primary mb-4 text-xl font-bold">
             排行榜<span class="text-sm">(不定時重新計算)</span>
           </h3>
 
-          <div v-if="leaderboard.length > 0" class="space-y-1">
-            <div
-              v-for="entry in leaderboard"
-              :key="entry.rank"
-              class="flex items-center justify-between rounded-lg px-3"
-              :class="{
-                'bg-yellow-200/50': entry.rank === 1,
-                'bg-gray-200/50': entry.rank === 2,
-                'bg-orange-200/50': entry.rank === 3,
-                'border border-[#fff] py-2': entry.rank > 3,
-              }">
-              <div class="flex items-center gap-3">
-                <span
-                  class="relative flex items-center justify-center text-sm font-bold"
-                  :class="{
-                    'h-12 w-12': entry.rank <= 3,
-                    'mx-2 h-8 w-8': entry.rank > 3,
-                  }">
-                  <img :src="getRankImage(entry.rank)" class="absolute inset-0 h-full w-full" />
-                  <span class="text-shadow relative z-10 text-white">{{ entry.rank }}</span>
-                </span>
-                <span
-                  class="text-primary"
-                  :class="{
-                    'font-black': entry.rank <= 3,
-                    'font-medium': entry.rank > 3,
-                  }"
-                  >{{ entry.playerName }}</span
-                >
-              </div>
-              <span
-                class="text-primary"
-                :class="{
-                  'font-black': entry.rank <= 3,
-                  'font-medium': entry.rank > 3,
-                }"
-                >{{ entry.totalScore }} 分</span
-              >
-            </div>
-          </div>
-
-          <div v-else class="text-primary py-8 text-center opacity-60">尚無排行榜資料</div>
+          <LeaderboardList :leaderboard="leaderboard" />
         </div>
       </div>
     </div>
+
+    <!-- 手機：排行榜跳窗 -->
+    <Transition name="pop">
+      <div
+        v-if="showLeaderboard"
+        class="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4"
+        @click.self="showLeaderboard = false">
+        <div
+          class="relative flex max-h-[80dvh] w-full max-w-[420px] flex-col rounded-lg border-[3px] border-white bg-[#ffffffd9] backdrop-blur-[20px]">
+          <button
+            class="absolute -right-3 -top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#32307c] shadow-md"
+            aria-label="關閉"
+            @click="showLeaderboard = false">
+            <q-icon :name="matClose" size="22px" />
+          </button>
+          <h3 class="text-primary px-4 pb-2 pt-4 text-center text-xl font-bold">
+            排行榜<span class="text-sm">(不定時重新計算)</span>
+          </h3>
+          <div class="cat-scroll mx-2 mb-3 px-2">
+            <LeaderboardList :leaderboard="leaderboard" />
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
+import { matClose } from '@quasar/extras/material-icons';
+import LeaderboardList from 'src/components/versus/LeaderboardList.vue';
+import { isMobileDevice } from 'src/composables/useDeviceLayout';
 import { useRouter } from 'vue-router';
 import { useGameStore } from 'src/stores/game-store';
 import ZoomOut from 'src/components/ZoomOut.vue';
 // three.js is large: load the 3D viewer separately
 const Model3DViewer = defineAsyncComponent(() => import('src/components/versus/Model3DViewer.vue'));
-import no1Img from 'src/assets/images/no1.webp';
-import no2Img from 'src/assets/images/no2.webp';
-import no3Img from 'src/assets/images/no3.webp';
-import noImg from 'src/assets/images/no.webp';
-
-function getRankImage(rank: number): string {
-  if (rank === 1) return no1Img;
-  if (rank === 2) return no2Img;
-  if (rank === 3) return no3Img;
-  return noImg;
-}
-
 const router = useRouter();
+const showLeaderboard = ref(false);
 const gameStore = useGameStore();
 
 const battleStats = computed(() => gameStore.battleStats);

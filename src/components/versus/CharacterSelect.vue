@@ -1,15 +1,21 @@
 <template>
-  <div class="flex flex-col flex-nowrap items-center justify-center p-6">
+  <div
+    class="flex flex-col flex-nowrap items-center justify-center"
+    :class="isMobileDevice ? 'w-full max-w-[600px] px-3 py-2' : 'p-6'">
     <!-- Selected Character Preview (固定高度避免動畫時跳動) -->
-    <div class="relative mb-[0.5%] w-[60%] [aspect-ratio:7/3]">
+    <div
+      class="relative mb-[0.5%]"
+      :class="isMobileDevice ? 'w-full [aspect-ratio:7/4]' : 'w-[60%] [aspect-ratio:7/3]'">
       <Transition name="pop" mode="out-in">
         <div
           v-if="selectedCharacter"
           :key="selectedCharacter.id"
-          class="absolute inset-0 flex w-full flex-nowrap items-center gap-4 rounded-lg p-3">
+          class="absolute inset-0 flex w-full flex-nowrap items-center rounded-lg"
+          :class="isMobileDevice ? 'gap-2 p-1' : 'gap-4 p-3'">
           <Model3DViewer
             :character-id="selectedCharacter.id"
-            class="w-[50%] rounded-lg drop-shadow-[0_0_5px_#fff]" />
+            class="rounded-lg drop-shadow-[0_0_5px_#fff]"
+            :class="isMobileDevice ? 'w-[55%]' : 'w-[50%]'" />
           <div class="flex flex-1 flex-col flex-nowrap items-center gap-2">
             <div class="text-lg font-bold">{{ selectedCharacter.name }}</div>
             <div class="flex flex-col flex-nowrap gap-1 rounded-lg bg-[#ffffff80] p-2">
@@ -55,19 +61,25 @@
 
     <h2 class="text-primary mb-2 text-2xl font-bold">選擇角色</h2>
 
-    <article class="flex w-[60%] flex-nowrap items-center gap-4">
+    <article
+      class="flex flex-nowrap items-center"
+      :class="isMobileDevice ? 'w-full gap-2' : 'w-[60%] gap-4'">
       <!-- Left Arrow -->
       <ZoomOut>
         <button
-          class="nav-button bg-secondary flex h-12 w-12 items-center justify-center rounded-full"
-          :class="{ 'opacity-50': currentPage <= 0 }"
+          class="nav-button bg-secondary flex shrink-0 items-center justify-center rounded-full"
+          :class="[isMobileDevice ? 'h-9 w-9' : 'h-12 w-12', { 'opacity-50': currentPage <= 0 }]"
           @click="prevPage">
           <q-icon :name="matChevronLeft" size="35px" class="text-white" />
         </button>
       </ZoomOut>
 
       <!-- Character Grid -->
-      <div class="grid grid-cols-4 grid-rows-2 gap-3">
+      <div
+        class="grid grid-cols-4 grid-rows-2"
+        :class="isMobileDevice ? 'min-w-0 flex-1 gap-2' : 'gap-3'"
+        @touchstart.passive="onSwipeStart"
+        @touchend.passive="onSwipeEnd">
         <CharacterCard
           v-for="character in currentPageCharacters"
           :key="character.id"
@@ -79,8 +91,11 @@
       <!-- Right Arrow -->
       <ZoomOut>
         <button
-          class="nav-button bg-secondary flex h-12 w-12 items-center justify-center rounded-full"
-          :class="{ 'opacity-50': currentPage >= totalPages - 1 }"
+          class="nav-button bg-secondary flex shrink-0 items-center justify-center rounded-full"
+          :class="[
+            isMobileDevice ? 'h-9 w-9' : 'h-12 w-12',
+            { 'opacity-50': currentPage >= totalPages - 1 },
+          ]"
           @click="nextPage">
           <q-icon :name="matChevronRight" size="35px" class="text-white" />
         </button>
@@ -119,6 +134,19 @@ import ZoomOut from 'src/components/ZoomOut.vue';
 // three.js is large: load the 3D viewer separately so the selection UI shows immediately
 const Model3DViewer = defineAsyncComponent(() => import('./Model3DViewer.vue'));
 import { preloadOkSound, playOkSound } from 'src/utils/soundEffects';
+import { isMobileDevice } from 'src/composables/useDeviceLayout';
+
+// 手機：在角色格子上左右滑動換頁
+let swipeStartX = 0;
+function onSwipeStart(e: TouchEvent): void {
+  swipeStartX = e.touches[0]?.clientX ?? 0;
+}
+function onSwipeEnd(e: TouchEvent): void {
+  const dx = (e.changedTouches[0]?.clientX ?? swipeStartX) - swipeStartX;
+  if (Math.abs(dx) < 40) return;
+  if (dx < 0) nextPage();
+  else prevPage();
+}
 
 function getBubbleClass(colorIndex: number): string {
   const bubbleInfo = BUBBLE_COLOR_MAP[colorIndex];

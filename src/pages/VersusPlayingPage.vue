@@ -32,13 +32,20 @@
       </div>
     </div>
 
-    <div v-show="!showVsAnimation" class="game-area flex flex-col items-center">
-      <div class="flex items-start gap-2">
+    <div
+      v-show="!showVsAnimation"
+      class="game-area flex flex-col items-center"
+      :class="isMobileDevice ? 'mobile-game-area' : ''">
+      <div :class="isMobileDevice ? 'mobile-board-grid' : 'flex items-start gap-2'">
         <!-- Player Board -->
         <div
-          class="flex flex-col rounded-lg"
+          class="flex flex-col rounded-lg [grid-area:player]"
           :class="lowPerformance ? 'bg-[#ffffff30]' : 'bg-[#ffffff1c] backdrop-blur-[20px]'">
           <div class="relative">
+            <!-- 手機：標示玩家 -->
+            <div v-if="isMobileDevice" class="board-tag board-tag--player">
+              玩家<span class="board-tag__name">{{ gameStore.playerName }}</span>
+            </div>
             <!-- Background canvas for GIF first frame (static) - hidden when GIF is playing -->
             <canvas
               v-show="!isPlayerGifPlaying"
@@ -99,13 +106,34 @@
         </div>
 
         <!-- Divider -->
-        <div class="w-1 rounded-lg bg-white/20" :style="{ height: totalGameHeight }" />
+        <div
+          v-if="!isMobileDevice"
+          class="w-1 rounded-lg bg-white/20"
+          :style="{ height: totalGameHeight }" />
+
+        <!-- 手機：左旋轉鍵（敵方泡泡牆左側） -->
+        <button
+          v-if="isMobileDevice"
+          class="mobile-turn-btn [grid-area:left]"
+          aria-label="向左旋轉"
+          @pointerdown.prevent="pressPlayerKey('ArrowLeft')"
+          @pointerup.prevent="releasePlayerKey('ArrowLeft')"
+          @pointerleave="releasePlayerKey('ArrowLeft')"
+          @pointercancel="releasePlayerKey('ArrowLeft')"
+          @contextmenu.prevent>
+          <q-icon :name="matRotateLeft" class="mobile-turn-btn__icon" />
+          <span class="mobile-turn-btn__label">左轉</span>
+        </button>
 
         <!-- AI Board -->
         <div
-          class="flex flex-col rounded-lg"
+          class="flex flex-col rounded-lg [grid-area:ai]"
           :class="lowPerformance ? 'bg-[#ffffff30]' : 'bg-[#ffffff1c] backdrop-blur-[20px]'">
           <div class="relative">
+            <!-- 手機：標示敵方 -->
+            <div v-if="isMobileDevice" class="board-tag board-tag--enemy">
+              敵方<span class="board-tag__name">{{ gameStore.opponentName }}</span>
+            </div>
             <!-- Background canvas for GIF first frame (static) - hidden when GIF is playing -->
             <canvas
               v-show="!isAiGifPlaying"
@@ -157,11 +185,34 @@
             <CardDisplay :cards="aiCards" side="ai" />
           </div>
         </div>
+
+        <!-- 手機：右旋轉鍵（敵方泡泡牆右側） -->
+        <button
+          v-if="isMobileDevice"
+          class="mobile-turn-btn [grid-area:right]"
+          aria-label="向右旋轉"
+          @pointerdown.prevent="pressPlayerKey('ArrowRight')"
+          @pointerup.prevent="releasePlayerKey('ArrowRight')"
+          @pointerleave="releasePlayerKey('ArrowRight')"
+          @pointercancel="releasePlayerKey('ArrowRight')"
+          @contextmenu.prevent>
+          <q-icon :name="matRotateRight" class="mobile-turn-btn__icon" />
+          <span class="mobile-turn-btn__label">右轉</span>
+        </button>
       </div>
     </div>
+
+    <!-- 手機：底部 100% 寬發射鍵 -->
+    <button
+      v-if="isMobileDevice && !showVsAnimation && !showCountdown"
+      class="mobile-fire-btn"
+      @pointerdown.prevent="shootPlayer()"
+      @contextmenu.prevent>
+      發射
+    </button>
     <!-- On-screen controls (shown when no keyboard detected) -->
     <div
-      v-if="!hasKeyboard && !showVsAnimation && !showCountdown"
+      v-if="!isMobileDevice && !hasKeyboard && !showVsAnimation && !showCountdown"
       class="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-nowrap items-stretch gap-4">
       <button
         class="flex h-14 w-14 cursor-pointer touch-none select-none items-center justify-center rounded-full border-2 border-white/50 bg-white/25 text-[1.4rem] text-white backdrop-blur-[8px] transition-[background] duration-100 focus:bg-white/45 focus:outline-none active:bg-white/45"
@@ -191,7 +242,9 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { matRotateLeft, matRotateRight } from '@quasar/extras/material-icons';
 import CardDisplay from 'src/components/versus/CardDisplay.vue';
+import { isMobileDevice } from 'src/composables/useDeviceLayout';
 import { useVersusGame } from 'src/composables/useVersusGame';
 import { useGameStore } from 'src/stores/game-store';
 import { CHARACTERS, getDefaultGif, getFireGif, getWinGif, getDieGif } from 'src/data/characters';
@@ -854,9 +907,39 @@ const totalGameHeight = ref('560px');
 const bottomAreaHeight = ref('122.25px'); // 紅線以下高度 (23.51% of 520px)
 const bgGifDisplayHeight = ref('397.75px'); // 紅線以上高度 (76.486% of 520px)
 
+// 手機／平板直式：上半部玩家、下半部敵方（左右夾旋轉鍵），底部發射鍵
+const MOBILE_FIRE_H = 72; // 底部發射鍵高度（不含 safe-area）
+const MOBILE_TAG_H = 26; // 每塊泡泡牆上方標籤高度
+const MOBILE_GAP = 10;
+const MOBILE_MIN_SIDE = 64; // 敵方泡泡牆左右按鍵的最小寬度
+
+function updateCanvasSizeMobile(vw: number, vh: number): void {
+  const aspectRatio = 740 / 360;
+  const availH = vh - MOBILE_FIRE_H - 2 * MOBILE_TAG_H - 4 * MOBILE_GAP;
+  let h = availH / 2;
+  let w = h / aspectRatio;
+  const maxW = vw - 2 * MOBILE_MIN_SIDE - 2 * MOBILE_GAP;
+  if (w > maxW) {
+    w = maxW;
+    h = w * aspectRatio;
+  }
+  canvasDisplayWidth.value = `${w}px`;
+  canvasDisplayHeight.value = `${h}px`;
+  totalGameHeight.value = `${h}px`;
+  bottomAreaHeight.value = `${h * 0.2351}px`;
+  bgGifDisplayHeight.value = `${h * 0.76486}px`;
+  const gifSize = h * 0.3;
+  characterGifSize.value = `${gifSize}px`;
+  characterGifSizeNum.value = gifSize;
+}
+
 function updateCanvasSize(): void {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  if (isMobileDevice) {
+    updateCanvasSizeMobile(vw, vh);
+    return;
+  }
 
   // Canvas 原始尺寸（僅用於計算寬高比）
   const aspectRatio = 740 / 360; // 2.056
@@ -1177,6 +1260,127 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* ===== 手機／平板直式版面 ===== */
+.mobile-game-area {
+  position: absolute;
+  inset: 0 0 calc(72px + env(safe-area-inset-bottom)) 0;
+  justify-content: center;
+}
+
+.mobile-board-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1fr auto 1fr;
+  grid-template-areas:
+    'player player player'
+    'left ai right';
+  justify-items: center;
+  align-items: center;
+  row-gap: 36px;
+  column-gap: 10px;
+  padding: 28px 10px 0;
+}
+
+.board-tag {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160%;
+  padding: 2px 10px;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.board-tag--player {
+  background: linear-gradient(180deg, #a3adf0, #6f7bd6);
+}
+
+.board-tag--enemy {
+  background: linear-gradient(180deg, #f28b8b, #d9534f);
+}
+
+.board-tag__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.mobile-turn-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: min(100%, 110px);
+  aspect-ratio: 3 / 4;
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  border-radius: 18px;
+  background: rgba(131, 143, 224, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  box-shadow: 0 4px 0 rgba(50, 48, 124, 0.45);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition:
+    transform 0.08s,
+    background 0.08s,
+    box-shadow 0.08s;
+}
+
+.mobile-turn-btn:active {
+  transform: translateY(3px);
+  background: rgba(131, 143, 224, 0.85);
+  box-shadow: 0 1px 0 rgba(50, 48, 124, 0.45);
+}
+
+.mobile-turn-btn__icon {
+  font-size: clamp(30px, 9vw, 48px);
+}
+
+.mobile-turn-btn__label {
+  font-size: clamp(12px, 3.4vw, 18px);
+  font-weight: 900;
+  letter-spacing: 2px;
+}
+
+.mobile-fire-btn {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  height: calc(72px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 3px solid #fff;
+  background: linear-gradient(180deg, #a3adf0 0%, #838fe0 55%, #6f7bd6 100%);
+  color: #fff;
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 12px;
+  text-shadow: 0 2px 0 rgba(50, 48, 124, 0.6);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.mobile-fire-btn:active {
+  background: linear-gradient(180deg, #8f99e6 0%, #6f7bd6 100%);
+}
 /* VS avatar entry animations */
 .player-avatar {
   animation: slide-from-left 1s ease-out forwards;

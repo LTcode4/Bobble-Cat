@@ -14,13 +14,22 @@
         </button>
 
         <!-- Scrollable body -->
-        <div class="overflow-y-auto overscroll-contain p-4">
-          <!-- Current version -->
-          <p class="text-[18px] font-bold text-white">v0.1.0</p>
-          <p class="text-[12px] text-white">
-            2026/02/27<br />
-            測試版本，13 位角色
-          </p>
+        <div class="cat-scroll p-4">
+          <div
+            v-for="(entry, i) in VERSION_HISTORY"
+            :key="entry.version"
+            :class="i > 0 ? 'mt-4 border-t border-white/15 pt-4' : ''">
+            <p class="text-[18px] font-bold text-white">
+              {{ entry.version }}
+              <span v-if="i === 0" class="ml-1 text-[11px] font-normal text-[#4fc3f7]"
+                >目前版本</span
+              >
+            </p>
+            <p class="text-[12px] text-white/70">{{ entry.date }}</p>
+            <ul class="mt-1 list-disc pl-4 text-left text-[12px] text-white">
+              <li v-for="note in entry.notes" :key="note">{{ note }}</li>
+            </ul>
+          </div>
         </div>
       </div>
     </div>
@@ -28,6 +37,8 @@
 </template>
 
 <script setup lang="ts">
+import { VERSION_HISTORY } from 'src/data/versionHistory';
+
 defineProps<{ modelValue: boolean }>();
 defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
 </script>

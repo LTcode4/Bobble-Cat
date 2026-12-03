@@ -4,6 +4,14 @@
       <!-- Screen Too Small Message -->
       <ScreenTooSmall v-if="isScreenTooSmall" :min-width="minWidth" :min-height="minHeight" />
 
+      <!-- 手機／平板轉成橫式：提示改用直式（蓋在畫面上，轉回直式即消失） -->
+      <ScreenTooSmall
+        v-if="isMobileLandscape"
+        class="fixed inset-0 z-[400]"
+        title="請將裝置轉為直式"
+        message="手機與平板請使用直式畫面遊玩，轉回直式即可繼續"
+        :show-min-size="false" />
+
       <div v-else class="game-wrapper">
         <router-view v-slot="{ Component }">
           <ResourceLoader
@@ -52,25 +60,29 @@
               @cancel="onConsentCancel" />
           </Transition>
           <p
-            class="fixed bottom-2 left-2 cursor-pointer text-[8px]"
+            v-if="!(isMobileDevice && route.path === '/versus/playing')"
+            class="fixed cursor-pointer text-[8px]"
+            :style="isMobileDevice ? { top: '8px', left: '8px' } : { bottom: '8px', left: '8px' }"
             :class="
               ['/', '/versus/name', '/versus/select'].includes(route.path)
                 ? 'text-black'
                 : 'text-white'
             "
             @click="showVersionModal = true">
-            v0.1.0 (點擊看歷屆版本)
+            {{ CURRENT_VERSION }} (點擊看歷屆版本)
           </p>
 
           <!-- Version history modal -->
           <VersionHistoryModal v-model="showVersionModal" />
           <p
-            class="fixed bottom-2 right-2 text-[8px]"
-            :class="
+            v-if="!(isMobileDevice && route.path === '/versus/playing')"
+            class="fixed text-[8px]"
+            :class="[
+              isMobileDevice ? 'bottom-1 left-2 right-2 text-center' : 'bottom-2 right-2',
               ['/', '/versus/name', '/versus/select'].includes(route.path)
                 ? 'text-black'
-                : 'text-white'
-            ">
+                : 'text-white',
+            ]">
             *非商業用途，向《Puzzle Bobble》與《貓戰士》致敬，所有版權歸原著作權人所有
           </p>
         </template>
@@ -85,8 +97,10 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import ResourceLoader from 'src/components/ResourceLoader.vue';
 import ScreenTooSmall from 'src/components/versus/ScreenTooSmall.vue';
+import { isMobileDevice, isMobileLandscape } from 'src/composables/useDeviceLayout';
 import BgMusicConsent from 'src/components/BgMusicConsent.vue';
 import VersionHistoryModal from 'src/components/VersionHistoryModal.vue';
+import { CURRENT_VERSION } from 'src/data/versionHistory';
 import { CHARACTERS, getDefaultGif, getFireGif, getWinGif, getDieGif } from 'src/data/characters';
 import { prefetchCatViewer } from 'src/utils/catData';
 import { warmInBackground } from 'src/utils/replayableImage';
@@ -154,7 +168,10 @@ const props = withDefaults(
   },
 );
 
-const layoutClass = computed(() => `layout-${props.layout}`);
+// 手機／平板：全螢幕直式版面（不套用電腦版 16:9 框）
+const layoutClass = computed(() =>
+  isMobileDevice ? 'layout-mobile-portrait' : `layout-${props.layout}`,
+);
 
 // 預載入完成狀態（enablePreload=false 時視為已完成）
 const isPreloadDone = ref(!props.enablePreload);
@@ -255,6 +272,8 @@ const windowWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 0);
 const windowHeight = ref(typeof window !== 'undefined' ? window.innerHeight : 0);
 
 const isScreenTooSmall = computed(() => {
+  // 手機／平板有自己的直式版面，不套用電腦版的最小尺寸
+  if (isMobileDevice) return false;
   if (props.minWidth === 0 && props.minHeight === 0) return false;
   return windowWidth.value < props.minWidth || windowHeight.value < props.minHeight;
 });
@@ -265,6 +284,7 @@ function handleResize(): void {
 }
 
 onMounted(() => {
+  document.documentElement.classList.toggle('is-mobile', isMobileDevice);
   handleResize();
   window.addEventListener('resize', handleResize);
   if (props.enablePreload) {
@@ -402,6 +422,25 @@ body {
   aspect-ratio: 9/16;
   max-width: 100%;
   max-height: calc(100dvw * 16 / 9);
+}
+
+.app-container.layout-mobile-portrait {
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.app-container.layout-mobile-portrait .music-toggle-btn {
+  top: 12px;
+  right: 12px;
+  width: 40px;
+  height: 40px;
+}
+
+.app-container.layout-mobile-portrait .music-toggle-btn .q-icon {
+  font-size: 22px !important;
 }
 
 .app-container.layout-free {

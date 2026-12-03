@@ -17,7 +17,7 @@
     <!-- Text Overlay Layer -->
     <div
       class="text-shadow absolute left-1/2 top-1/2 z-[1] -translate-x-1/2 -translate-y-1/2 text-nowrap text-2xl font-bold text-[#fff]">
-      點擊畫面或按 Enter 開始遊戲
+      {{ isMobileDevice ? '點擊畫面開始遊戲' : '點擊畫面或按 Enter 開始遊戲' }}
     </div>
   </div>
 </template>
@@ -25,6 +25,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
+import { isMobileDevice } from 'src/composables/useDeviceLayout';
 
 const router = useRouter();
 
