@@ -1,3 +1,4 @@
+import { fetchAudioBytes } from 'src/utils/audioCache';
 import type {
   PreloaderOptions,
   LoadProgress,
@@ -304,9 +305,35 @@ export class Preloader {
     });
   }
 
-  /** 載入單個音效 */
+  /**
+   * 載入單個音效：用 fetch 完整下載進共用快取（遊戲播放時直接取用）。
+   * 一樣最多等 MEDIA_TIMEOUT_MS，逾時就放行，下載會在背景繼續、完成後仍會存進快取。
+   */
   private loadSound(item: ResourceItem): Promise<void> {
-    return this.loadMedia(item, new Audio());
+    item.status = 'loading';
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (reason: 'ready' | 'timeout' | 'error'): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (reason !== 'ready') {
+          console.warn(
+            `[Preloader] 音效預載${reason === 'timeout' ? '逾時（背景繼續下載）' : '失敗'}，略過: ${item.url}`,
+          );
+        }
+        item.status = 'loaded';
+        this.loadedCount++;
+        this.options.onItemLoaded(item);
+        this.emitProgress(item);
+        resolve();
+      };
+      const timer = setTimeout(() => finish('timeout'), MEDIA_TIMEOUT_MS);
+      fetchAudioBytes(item.url).then(
+        () => finish('ready'),
+        () => finish('error'),
+      );
+    });
   }
 
   /** 載入單個影片 */

@@ -121,7 +121,8 @@
         <!-- 手機：左旋轉鍵（敵方泡泡牆左側） -->
         <button
           v-if="isMobileDevice"
-          class="mobile-turn-btn [grid-area:left]"
+          class="mobile-turn-btn glass-bubble [grid-area:left]"
+          :class="{ 'glass-bubble--lite': lowPerformance }"
           :style="turnBtnStyle"
           aria-label="向左旋轉"
           @pointerdown.prevent="pressPlayerKey('ArrowLeft')"
@@ -197,7 +198,8 @@
         <!-- 手機：右旋轉鍵（敵方泡泡牆右側） -->
         <button
           v-if="isMobileDevice"
-          class="mobile-turn-btn [grid-area:right]"
+          class="mobile-turn-btn glass-bubble [grid-area:right]"
+          :class="{ 'glass-bubble--lite': lowPerformance }"
           :style="turnBtnStyle"
           aria-label="向右旋轉"
           @pointerdown.prevent="pressPlayerKey('ArrowRight')"
@@ -217,7 +219,13 @@
       class="mobile-fire-btn"
       @pointerdown.prevent="shootPlayer()"
       @contextmenu.prevent>
-      發射
+      <!-- 整條都可以按；視覺上是一顆橫長的泡泡玻璃膠囊 -->
+      <span
+        class="mobile-fire-btn__glass glass-bubble"
+        :class="{ 'glass-bubble--lite': lowPerformance }">
+        <span class="mobile-fire-btn__fizz" aria-hidden="true"><i /><i /><i /><i /></span>
+        <span class="mobile-fire-btn__text">發射</span>
+      </span>
     </button>
     <!-- On-screen controls (shown when no keyboard detected) -->
     <div
@@ -249,6 +257,7 @@
 </template>
 
 <script setup lang="ts">
+import { getAudioBytesCopy } from 'src/utils/audioCache';
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { matRotateLeft, matRotateRight } from '@quasar/extras/material-icons';
@@ -368,8 +377,7 @@ function initAudioContext(): void {
  */
 async function loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
   try {
-    const response = await fetch(url);
-    const arrayBuffer = await response.arrayBuffer();
+    const arrayBuffer = await getAudioBytesCopy(url); // 預載時已下載，這裡直接取用
 
     if (!audioContext) {
       initAudioContext();
@@ -948,7 +956,7 @@ function syncAiSizeToPlayer(): void {
 }
 
 // 手機／平板直式：上方大的玩家泡泡牆、下方小的敵方泡泡牆（左右夾旋轉鍵），底部發射鍵
-const MOBILE_FIRE_H = 72; // 底部發射鍵高度（不含 safe-area）
+const MOBILE_FIRE_H = 80; // 底部發射鍵高度（不含 safe-area）
 const MOBILE_TAG_H = 26; // 每塊泡泡牆上方標籤高度
 const MOBILE_GAP = 10;
 const MOBILE_PLAYER_RATIO = 3; // 玩家泡泡牆至少是敵方的 3 倍（寬高各 3 倍）
@@ -983,10 +991,10 @@ function updateCanvasSizeMobile(vw: number, vh: number): void {
   aiBgGifDisplayHeight.value = `${he * 0.76486}px`;
   aiCharacterGifSize.value = `${he * 0.35}px`;
 
-  // 旋轉鍵：與敵方泡泡牆同高（最多 150px），寬高比 3:4，且不超出兩側空間
+  // 旋轉鍵：圓形泡泡，直徑不超過敵方泡泡牆高度、兩側空間與 120px
   const sideW = (vw - we) / 2 - 2 * MOBILE_GAP;
-  const btnH = Math.min(he, 150, (sideW * 4) / 3);
-  turnBtnStyle.value = { height: `${btnH}px`, width: `${btnH * 0.75}px` };
+  const btnD = Math.max(56, Math.min(he, 120, sideW));
+  turnBtnStyle.value = { height: `${btnD}px`, width: `${btnD}px` };
 }
 
 function updateCanvasSize(): void {
@@ -1326,7 +1334,7 @@ onUnmounted(() => {
 /* ===== 手機／平板直式版面 ===== */
 .mobile-game-area {
   position: absolute;
-  inset: 0 0 calc(72px + env(safe-area-inset-bottom)) 0;
+  inset: 0 0 calc(80px + env(safe-area-inset-bottom)) 0;
   justify-content: center;
 }
 
@@ -1385,41 +1393,129 @@ onUnmounted(() => {
   opacity: 0.9;
 }
 
+/* ===== 泡泡玻璃（液態玻璃）按鈕 =====
+   半透明 + 背景模糊 + 左上高光 + 邊緣彩虹光暈（肥皂泡），配合主色 #838fe0 */
+.glass-bubble {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  background: radial-gradient(
+    120% 120% at 30% 22%,
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.08) 38%,
+    rgba(131, 143, 224, 0.28) 70%,
+    rgba(111, 123, 214, 0.55) 100%
+  );
+  box-shadow:
+    inset 0 0 16px rgba(255, 255, 255, 0.45),
+    inset -6px -10px 20px rgba(98, 108, 214, 0.45),
+    inset 6px 8px 14px rgba(255, 255, 255, 0.3),
+    0 8px 20px rgba(30, 28, 90, 0.35);
+  backdrop-filter: blur(6px) saturate(170%);
+  -webkit-backdrop-filter: blur(6px) saturate(170%);
+}
+
+/* 左上角的鏡面高光 */
+.glass-bubble::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 9%;
+  left: 16%;
+  width: 42%;
+  height: 24%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0));
+  transform: rotate(-24deg);
+  pointer-events: none;
+}
+
+/* 邊緣的彩虹薄膜光暈 */
+.glass-bubble::after {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  padding: 4px;
+  background: conic-gradient(
+    from 210deg,
+    rgba(255, 160, 210, 0.55),
+    rgba(150, 225, 255, 0.55),
+    rgba(255, 245, 160, 0.45),
+    rgba(190, 155, 255, 0.55),
+    rgba(255, 160, 210, 0.55)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+/* 低效能裝置：不做背景模糊，改用較不透明的底色 */
+.glass-bubble--lite {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: radial-gradient(
+    120% 120% at 30% 22%,
+    rgba(255, 255, 255, 0.55) 0%,
+    rgba(180, 188, 245, 0.55) 40%,
+    rgba(111, 123, 214, 0.85) 100%
+  );
+}
+
+/* 按下：像泡泡被壓扁再彈回 */
+@keyframes bubble-squish {
+  0% {
+    transform: scale(1, 1);
+  }
+  35% {
+    transform: scale(1.08, 0.88);
+  }
+  65% {
+    transform: scale(0.95, 1.05);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
 .mobile-turn-btn {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  border: 3px solid rgba(255, 255, 255, 0.85);
-  border-radius: 18px;
-  background: rgba(131, 143, 224, 0.55);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  gap: 2px;
+  border-radius: 50%;
   color: #fff;
-  box-shadow: 0 4px 0 rgba(50, 48, 124, 0.45);
+  text-shadow: 0 1px 3px rgba(50, 48, 124, 0.6);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-  transition:
-    transform 0.08s,
-    background 0.08s,
-    box-shadow 0.08s;
+  transition: filter 0.1s;
+}
+
+.mobile-turn-btn > * {
+  position: relative;
+  z-index: 2;
 }
 
 .mobile-turn-btn:active {
-  transform: translateY(3px);
-  background: rgba(131, 143, 224, 0.85);
-  box-shadow: 0 1px 0 rgba(50, 48, 124, 0.45);
+  filter: brightness(1.12);
+  animation: bubble-squish 0.35s ease-out;
 }
 
 .mobile-turn-btn__icon {
-  font-size: clamp(24px, 8cqw, 44px);
+  font-size: clamp(24px, 8cqw, 40px);
 }
 
 .mobile-turn-btn__label {
-  font-size: clamp(12px, 3.4cqw, 18px);
+  font-size: clamp(11px, 3.2cqw, 16px);
   font-weight: 900;
   letter-spacing: 2px;
 }
@@ -1430,24 +1526,110 @@ onUnmounted(() => {
   right: 0;
   bottom: 0;
   z-index: 30;
-  height: calc(72px + env(safe-area-inset-bottom));
-  padding-bottom: env(safe-area-inset-bottom);
-  border-top: 3px solid #fff;
-  background: linear-gradient(180deg, #a3adf0 0%, #838fe0 55%, #6f7bd6 100%);
-  color: #fff;
-  font-size: 28px;
-  font-weight: 900;
-  letter-spacing: 12px;
-  text-shadow: 0 2px 0 rgba(50, 48, 124, 0.6);
+  display: flex;
+  height: calc(80px + env(safe-area-inset-bottom));
+  padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  background: transparent;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
-.mobile-fire-btn:active {
-  background: linear-gradient(180deg, #8f99e6 0%, #6f7bd6 100%);
+.mobile-fire-btn__glass {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  transition: filter 0.1s;
 }
+
+.mobile-fire-btn:active .mobile-fire-btn__glass {
+  filter: brightness(1.12);
+  animation: bubble-squish 0.3s ease-out;
+}
+
+.mobile-fire-btn__text {
+  position: relative;
+  z-index: 2;
+  padding-left: 12px; /* 抵銷字距，讓文字視覺置中 */
+  color: #fff;
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 12px;
+  text-shadow:
+    0 2px 4px rgba(50, 48, 124, 0.55),
+    0 0 12px rgba(255, 255, 255, 0.35);
+}
+
+/* 膠囊裡慢慢往上冒的小氣泡 */
+.mobile-fire-btn__fizz {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.mobile-fire-btn__fizz i {
+  position: absolute;
+  bottom: -14px;
+  width: 10px;
+  height: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 30% 30%,
+    rgba(255, 255, 255, 0.9),
+    rgba(255, 255, 255, 0.1) 60%
+  );
+  animation: fizz-rise 3.2s linear infinite;
+}
+
+.mobile-fire-btn__fizz i:nth-child(1) {
+  left: 12%;
+}
+.mobile-fire-btn__fizz i:nth-child(2) {
+  left: 30%;
+  width: 7px;
+  height: 7px;
+  animation-delay: 1.1s;
+}
+.mobile-fire-btn__fizz i:nth-child(3) {
+  left: 72%;
+  animation-delay: 0.5s;
+}
+.mobile-fire-btn__fizz i:nth-child(4) {
+  left: 88%;
+  width: 6px;
+  height: 6px;
+  animation-delay: 2s;
+}
+
+@keyframes fizz-rise {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-80px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-fire-btn__fizz {
+    display: none;
+  }
+  .mobile-turn-btn:active,
+  .mobile-fire-btn:active .mobile-fire-btn__glass {
+    animation: none;
+  }
+}
+
 /* VS avatar entry animations */
 .player-avatar {
   animation: slide-from-left 1s ease-out forwards;

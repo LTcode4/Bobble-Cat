@@ -458,6 +458,16 @@ body {
   overflow: hidden;
 }
 
+/* 窄螢幕手機（如 iPhone SE 320px）字級隨容器寬度縮小；390px 以上維持 20px。
+   用 cqw 而非 vw：「電腦版網站」模式下 vw 以 980px 計算 */
+.app-container.layout-mobile-portrait {
+  container-type: inline-size;
+}
+
+.app-container.layout-mobile-portrait .game-wrapper {
+  font-size: clamp(15px, 5.2cqw, 20px);
+}
+
 .app-container.layout-mobile-portrait .music-toggle-btn {
   top: 12px;
   right: 12px;

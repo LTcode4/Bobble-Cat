@@ -5,7 +5,7 @@
       class="fixed inset-0 z-[200] flex items-center justify-center bg-black/60"
       @click.self="$emit('update:modelValue', false)">
       <div
-        class="relative flex h-[50vh] w-[min(320px,90%)] flex-col rounded-xl border border-white/15 bg-[#1a1a2e]">
+        class="relative flex h-[50vh] w-[min(320px,90%)] flex-col flex-nowrap rounded-xl border border-white/15 bg-[#1a1a2e]">
         <!-- Close button -->
         <button
           class="absolute right-0 top-0 flex h-8 w-8 -translate-y-1/2 translate-x-1/2 items-center justify-center rounded-full bg-white text-[18px] text-[#1a1a2e]"

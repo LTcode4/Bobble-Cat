@@ -4,16 +4,16 @@
       <div
         v-for="entry in leaderboard"
         :key="entry.rank"
-        class="flex items-center justify-between rounded-lg px-3"
+        class="flex flex-nowrap items-center justify-between gap-2 rounded-lg px-3"
         :class="{
           'bg-yellow-200/50': entry.rank === 1,
           'bg-gray-200/50': entry.rank === 2,
           'bg-orange-200/50': entry.rank === 3,
           'border border-[#fff] py-2': entry.rank > 3,
         }">
-        <div class="flex items-center gap-3">
+        <div class="flex min-w-0 flex-nowrap items-center gap-3">
           <span
-            class="relative flex items-center justify-center text-sm font-bold"
+            class="relative flex shrink-0 items-center justify-center text-sm font-bold"
             :class="{
               'h-12 w-12': entry.rank <= 3,
               'mx-2 h-8 w-8': entry.rank > 3,
@@ -22,7 +22,7 @@
             <span class="text-shadow relative z-10 text-white">{{ entry.rank }}</span>
           </span>
           <span
-            class="text-primary"
+            class="text-primary min-w-0 truncate"
             :class="{
               'font-black': entry.rank <= 3,
               'font-medium': entry.rank > 3,
@@ -31,7 +31,7 @@
           >
         </div>
         <span
-          class="text-primary"
+          class="text-primary shrink-0 whitespace-nowrap"
           :class="{
             'font-black': entry.rank <= 3,
             'font-medium': entry.rank > 3,

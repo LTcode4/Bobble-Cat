@@ -3,6 +3,7 @@
  */
 
 import { isSoundEnabled } from 'src/composables/useSoundEnabled';
+import { getAudioBytesCopy } from 'src/utils/audioCache';
 
 let audioContext: AudioContext | null = null;
 let okSoundBuffer: AudioBuffer | null = null;
@@ -30,8 +31,7 @@ function initAudioContext(): void {
  */
 async function loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
   try {
-    const response = await fetch(url);
-    const arrayBuffer = await response.arrayBuffer();
+    const arrayBuffer = await getAudioBytesCopy(url); // 預載時已下載，這裡直接取用
 
     if (!audioContext) {
       initAudioContext();

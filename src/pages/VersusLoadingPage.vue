@@ -29,6 +29,7 @@
 </template>
 
 <script setup lang="ts">
+import { getAudioBytesCopy } from 'src/utils/audioCache';
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useGameStore } from 'src/stores/game-store';
@@ -85,8 +86,7 @@ function initAudioContext(): void {
  */
 async function loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
   try {
-    const response = await fetch(url);
-    const arrayBuffer = await response.arrayBuffer();
+    const arrayBuffer = await getAudioBytesCopy(url); // 預載時已下載，這裡直接取用
 
     if (!audioContext) {
       initAudioContext();

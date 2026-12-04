@@ -1,5 +1,6 @@
 // Module-level singletons — one instance across the app
 import { isSoundEnabled } from './useSoundEnabled';
+import { getAudioBytesCopy } from 'src/utils/audioCache';
 
 export { isSoundEnabled }; // re-export for MainLayout
 
@@ -28,8 +29,7 @@ async function ensureReady(src: string): Promise<void> {
   }
 
   if (!audioBuffers.has(src)) {
-    const response = await fetch(src);
-    const arrayBuffer = await response.arrayBuffer();
+    const arrayBuffer = await getAudioBytesCopy(src); // 預載時已下載，這裡直接取用
     const buffer = await audioContext.decodeAudioData(arrayBuffer);
     audioBuffers.set(src, buffer);
   }

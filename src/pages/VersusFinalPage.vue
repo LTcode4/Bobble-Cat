@@ -3,7 +3,7 @@
     class="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-cover bg-center bg-no-repeat"
     :style="{ backgroundImage: `url(${backgroundImage})` }">
     <div
-      class="relative flex flex-col rounded-lg border-[3px] border-white bg-[#ffffff80] backdrop-blur-[20px]"
+      class="relative flex flex-col flex-nowrap rounded-lg border-[3px] border-white bg-[#ffffff80] backdrop-blur-[20px]"
       :class="
         isMobileDevice
           ? 'cat-scroll my-4 max-h-[calc(100%-2rem)] w-[92%] px-4 pb-5 pt-3'
@@ -27,36 +27,36 @@
       <!-- Header with date -->
       <div class="text-primary mb-4 text-end text-sm">2026/02/27 開始計算</div>
 
-      <div class="flex" :class="isMobileDevice ? 'flex-col' : 'gap-6'">
+      <div class="flex flex-nowrap" :class="isMobileDevice ? 'flex-col' : 'gap-6'">
         <!-- Left: Player Stats -->
         <div class="flex-1">
           <h3 class="text-primary mb-4 text-xl font-bold">您的成績</h3>
 
           <div class="space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-primary">連勝數:</span>
-              <span class="text-primary">
+            <div class="flex flex-nowrap items-center justify-between gap-2">
+              <span class="text-primary shrink-0 whitespace-nowrap">連勝數:</span>
+              <span class="text-primary min-w-0 text-right">
                 {{ battleStats.winStreak }}勝 × 100 =
                 <span class="font-bold">{{ battleStats.winStreak * 100 }}</span>
               </span>
             </div>
-            <div class="flex items-center justify-between">
-              <span class="text-primary">消除泡泡數:</span>
-              <span class="text-primary">
+            <div class="flex flex-nowrap items-center justify-between gap-2">
+              <span class="text-primary shrink-0 whitespace-nowrap">消除泡泡數:</span>
+              <span class="text-primary min-w-0 text-right">
                 {{ battleStats.bubblesCleared }}顆 × 1 =
                 <span class="font-bold">{{ battleStats.bubblesCleared }}</span>
               </span>
             </div>
-            <div class="flex items-center justify-between">
-              <span class="text-primary">給對方紫牌數:</span>
-              <span class="text-primary">
+            <div class="flex flex-nowrap items-center justify-between gap-2">
+              <span class="text-primary shrink-0 whitespace-nowrap">給對方紫牌數:</span>
+              <span class="text-primary min-w-0 text-right">
                 {{ battleStats.purpleCardsGiven }}張 × 10 =
                 <span class="font-bold">{{ battleStats.purpleCardsGiven * 10 }}</span>
               </span>
             </div>
-            <div class="flex items-center justify-between">
-              <span class="text-primary">給對方紅牌數:</span>
-              <span class="text-primary">
+            <div class="flex flex-nowrap items-center justify-between gap-2">
+              <span class="text-primary shrink-0 whitespace-nowrap">給對方紅牌數:</span>
+              <span class="text-primary min-w-0 text-right">
                 {{ battleStats.redCardsGiven }}張 × 2 =
                 <span class="font-bold">{{ battleStats.redCardsGiven * 2 }}</span>
               </span>
@@ -64,7 +64,7 @@
 
             <div class="bg-primary my-3 h-px w-full opacity-30" />
 
-            <div class="flex items-center justify-between">
+            <div class="flex flex-nowrap items-center justify-between gap-2">
               <span class="text-primary text-lg font-bold">總分</span>
               <span class="text-primary text-2xl font-black">{{ totalScore }}</span>
             </div>
@@ -121,7 +121,7 @@
         class="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4"
         @click.self="showLeaderboard = false">
         <div
-          class="relative flex max-h-[80dvh] w-full max-w-[420px] flex-col rounded-lg border-[3px] border-white bg-[#ffffffd9] backdrop-blur-[20px]">
+          class="relative flex max-h-[80dvh] w-full max-w-[420px] flex-col flex-nowrap rounded-lg border-[3px] border-white bg-[#ffffffd9] backdrop-blur-[20px]">
           <button
             class="absolute -right-3 -top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#32307c] shadow-md"
             aria-label="關閉"
@@ -131,7 +131,7 @@
           <h3 class="text-primary px-4 pb-2 pt-4 text-center text-xl font-bold">
             排行榜<span class="text-sm">(不定時重新計算)</span>
           </h3>
-          <div class="cat-scroll mx-2 mb-3 px-2">
+          <div class="cat-scroll mx-2 mb-3 min-h-0 px-2">
             <LeaderboardList :leaderboard="leaderboard" />
           </div>
         </div>
